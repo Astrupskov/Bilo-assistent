@@ -1,5 +1,6 @@
 {
   "permissions": {
+    "additionalDirectories": ["C:\\Users\\sren\\source\\repos\\O-Rens"],
     "allow": [
       "Bash(./env/Scripts/python.exe -m pytest *)",
       "Bash(./env/Scripts/python.exe -m pytest -q)",
