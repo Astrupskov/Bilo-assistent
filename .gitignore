@@ -1,0 +1,13 @@
+.env
+*.env
+__pycache__/
+.venv/
+env/
+.vs/
+.pytest_cache/
+dist/
+build/
+out/
+# Race packages: large, built from licensed map data, never in git
+packages/
+*.pgw

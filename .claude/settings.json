@@ -1,0 +1,63 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./env/Scripts/python.exe -m pytest *)",
+      "Bash(./env/Scripts/python.exe -m pytest -q)",
+      "PowerShell(.\\env\\Scripts\\python.exe -m pytest *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git add *)",
+      "Bash(git commit *)",
+      "Bash(git rm *)",
+      "PowerShell(git rm *)"
+    ],
+    "deny": [
+      "Read(./*.env)",
+      "Read(./**/*.env)",
+      "Edit(./*.env)",
+      "Edit(./**/*.env)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(~/.orens-keys/**)",
+      "Edit(~/.orens-keys/**)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(cat *.env*)",
+      "PowerShell(git push)",
+      "PowerShell(git push *)",
+      "PowerShell(Get-Content *.env*)",
+      "PowerShell(type *.env*)"
+    ],
+    "ask": [
+      "Edit(./.claude/**)",
+      "Bash(rm *)",
+      "Bash(rmdir *)",
+      "Bash(unlink *)",
+      "PowerShell(Remove-Item *)",
+      "PowerShell(rm *)",
+      "PowerShell(del *)",
+      "PowerShell(ri *)",
+      "PowerShell(rd *)",
+      "PowerShell(rmdir *)",
+      "PowerShell(erase *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Read|Edit|Write|NotebookEdit|Grep|Glob",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"${CLAUDE_PROJECT_DIR:-.}\" && env/Scripts/python.exe .claude/hooks/block_secrets.py || exit 2",
+            "shell": "bash",
+            "timeout": 15,
+            "onFailure": "block",
+            "statusMessage": "Checking for key access"
+          }
+        ]
+      }
+    ]
+  }
+}

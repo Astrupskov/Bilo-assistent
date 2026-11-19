@@ -1,0 +1,13 @@
+# Decisions (product owner)
+
+- 2026-11-17: personal use only, no App Store. The iPad has a SIM (GPS).
+- 2026-11-17: race area 100 x 100 km at Kort25 1:25,000, kept 1-2 days, then deleted.
+- 2026-11-17: the prep app is a separate app that reuses O-Rens's fetch module and colour classification.
+- 2026-11-17: angles are relative to the car's driving direction.
+- 2026-11-17: the two main rules: metres since the last road intersection or turn; angle and distance to the
+  3 nearest objects. Checkpoints are dynamic (from the GPS position); preparation on the PC is fine.
+- 2026-11-20: start with all object types and all directions; buildings and other areas use their nearest corner.
+- 2026-11-20: test GeoDanmark road data for intersections.
+- 2026-11-20: name: Bilo-observatør.
+- 2026-11-20: development rules copied from O-Rens where they fit (workflow, threat model, security reviewer,
+  secret hook, permissions); GUI, PyInstaller and test-user rules left out.

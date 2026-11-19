@@ -1,0 +1,8 @@
+# Same stack as O-Rens (Bilo-Kort), whose fetch and colour code the prep app imports (see prep/ORENS_COMMIT).
+numpy
+opencv-python
+Pillow
+tifffile
+imagecodecs   # needed by tifffile to read/write LZW-compressed TIFFs
+scikit-image  # CIELAB conversion, morphology
+pytest
