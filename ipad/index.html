@@ -2,6 +2,7 @@
 <html lang="da">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Bilo-observatør">
@@ -13,15 +14,61 @@
 <body>
   <header>
     <h1>Bilo-observatør</h1>
+    <p class="muted">Prøve af lager og GPS på iPad. <span id="testmode" hidden>Testtilstand (lille mængde data).</span></p>
   </header>
   <main>
-    <p>Appen er under opbygning.</p>
-    <dl>
-      <dt>Version</dt><dd id="version"></dd>
-      <dt>Startet fra hjemmeskærmen</dt><dd id="standalone"></dd>
-      <dt>Virker uden net</dt><dd id="offline"></dd>
-    </dl>
+    <section>
+      <h2>Appen</h2>
+      <dl>
+        <dt>Version</dt><dd id="version"></dd>
+        <dt>Startet fra hjemmeskærmen</dt><dd id="standalone"></dd>
+        <dt>Virker uden net</dt><dd id="offline"></dd>
+      </dl>
+    </section>
+
+    <section>
+      <h2>Lager</h2>
+      <p class="muted">Gemmer <span id="target"></span> prøvedata på iPad'en, så vi kan se, om den holder på det i 2 dage.</p>
+      <div class="buttons">
+        <button id="write">Gem testdata</button>
+        <button id="check">Kontrollér</button>
+        <button id="delete" class="quiet">Slet testdata</button>
+        <button id="corrupt" class="quiet" hidden>Ødelæg en fil</button>
+      </div>
+      <p id="storage-msg" class="msg" role="status"></p>
+      <dl>
+        <dt>Gemt prøvedata</dt><dd id="stored">–</dd>
+        <dt>Gemt for</dt><dd id="stored-age">–</dd>
+        <dt>Plads brugt af appen</dt><dd id="usage">–</dd>
+        <dt>Plads appen må bruge</dt><dd id="quota">–</dd>
+        <dt>Beskyttet mod automatisk sletning</dt><dd id="persisted">–</dd>
+      </dl>
+      <ul id="check-results" class="results"></ul>
+    </section>
+
+    <section>
+      <h2>GPS</h2>
+      <div class="buttons">
+        <button id="gps">Start GPS</button>
+        <button id="record" disabled>Optag tur</button>
+        <button id="save" disabled>Gem tur</button>
+      </div>
+      <p id="gps-msg" class="msg" role="status"></p>
+      <dl class="grid">
+        <dt>Kvalitet</dt><dd id="quality">–</dd>
+        <dt>Position</dt><dd id="position">–</dd>
+        <dt>Nøjagtighed</dt><dd id="accuracy">–</dd>
+        <dt>Fart</dt><dd id="speed">–</dd>
+        <dt>Kørselsretning</dt><dd id="course">–</dd>
+        <dt>Seneste måling</dt><dd id="age">–</dd>
+        <dt>Målinger i turen</dt><dd id="points">0</dd>
+        <dt>Turens længde</dt><dd id="duration">–</dd>
+        <dt>Længste pause mellem målinger</dt><dd id="gap">–</dd>
+        <dt>Skærmen holdes tændt</dt><dd id="wakelock">–</dd>
+      </dl>
+    </section>
   </main>
+  <script src="s0lib.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

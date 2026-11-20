@@ -23,3 +23,27 @@ body {
 h1 { color: var(--accent); font-size: 1.6rem; }
 dt { color: var(--muted); margin-top: 0.6rem; }
 dd { margin: 0; font-weight: 600; }
+h2 { font-size: 1.25rem; margin: 1.6rem 0 0.4rem; }
+section { max-width: 760px; }
+.muted { color: var(--muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 0.6rem 0; }
+button {
+  font: inherit;
+  min-height: 48px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+button.quiet { background: transparent; color: var(--accent); border: 2px solid var(--accent); }
+button:disabled { opacity: 0.4; }
+.msg { min-height: 1.4em; }
+.grid { display: grid; grid-template-columns: max-content 1fr; column-gap: 16px; align-items: baseline; }
+.grid dt { margin-top: 0.4rem; }
+.results { padding-left: 1.2rem; }
+.ok { color: inherit; }
+.fail { color: #c0392b; font-weight: 600; }
+@media (prefers-color-scheme: dark) { .fail { color: #ff7b6b; } }
+@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }
