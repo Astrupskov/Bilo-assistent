@@ -2,7 +2,7 @@
 
 | # | Story | Part | Status |
 |---|---|---|---|
-| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | in progress |
+| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | built, waiting for review and iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
