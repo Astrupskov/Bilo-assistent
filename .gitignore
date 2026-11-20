@@ -11,3 +11,6 @@ out/
 # Race packages: large, built from licensed map data, never in git
 packages/
 *.pgw
+# GPS tracks saved from the iPad app: personal location data, never in git or on GitHub Pages (T4)
+tur-*.csv
+*.gpx
