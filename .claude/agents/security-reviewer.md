@@ -25,6 +25,7 @@ If the user names a story or a branch diff, review that. Otherwise review the wh
 ## Rules
 - You are read-only. Do not edit, create or delete files, and do not run commands.
   If you need a tool result (for example `pip-audit` output), ask the user to run it and paste the result.
+- Never read `.env` files, the user's key folder, or any file that may hold the Datafordeler key.
 - Never print a secret. If you find one, report only the file, line and type of secret.
 - Do not invent findings. Mark each as CONFIRMED (you traced the code path) or PLAUSIBLE (you could not
   fully verify it) and say what would settle it.
