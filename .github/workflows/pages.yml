@@ -1,11 +1,11 @@
-# Publishes only the iPad app (ipad/) to GitHub Pages when main is pushed (threat model T5).
+# Publishes only the iPad app (ipad/) to GitHub Pages when master is pushed (threat model T5).
 # Race packages, tiles and tracks are never in ipad/ and never published.
 # Actions are pinned to exact commit SHAs (tag in the comment), looked up with git ls-remote on 2026-11-20.
 name: Publish iPad app
 
 on:
   push:
-    branches: [main]
+    branches: [master]
     paths: ["ipad/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 

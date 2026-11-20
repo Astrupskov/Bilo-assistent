@@ -12,5 +12,6 @@
 - 2026-11-20: development rules copied from O-Rens where they fit (workflow, threat model, security reviewer,
   secret hook, permissions); GUI, PyInstaller and test-user rules left out.
 - 2026-11-20: S0 plan approved (`specs/02-stories.md`): the storage and GPS test is built into the real app,
-  writes 100 MB steps to OPFS from a Web Worker, records tracks as CSV. Hosting questions (public repo, publish from
-  `main`) still open.
+  writes 100 MB steps to OPFS from a Web Worker, records tracks as CSV.
+- 2026-11-20: GitHub repository `Astrupskov/Bilo-assistent` (public); GitHub Pages publishes `ipad/` from `master`.
+  S0 is merged and pushed before the iPad test.

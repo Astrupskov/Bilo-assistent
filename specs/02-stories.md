@@ -2,7 +2,7 @@
 
 | # | Story | Part | Status |
 |---|---|---|---|
-| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | built, waiting for review and iPad test |
+| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
@@ -21,7 +21,7 @@ Goal: find out, before anything is built on it, whether a home-screen web app on
 - Shows GPS position, accuracy, speed and course live, and can record a short drive to a file to download.
 - Danish texts. Acceptance: the product owner runs the checklist on the iPad and reports the numbers.
 
-### S0 plan (approved by the product owner 2026-11-20; questions 1-2 below still open)
+### S0 plan (approved by the product owner 2026-11-20)
 S0 needs no O-Rens code and no prep code. Everything is in `ipad/`.
 
 **Where the test lives.** The test is built into the real app (`ipad/index.html`), not a separate page, so the
@@ -77,13 +77,10 @@ ASSUMPTION - confirm: track file format is CSV (time, latitude, longitude, accur
 - Batching: do steps 1-3 and the drive (5) on the same day, then report all numbers in one message after day 2. Any
   fixes found go into one round, not one per finding.
 
-**Questions (please answer before I start)**
-1. Hosting: is the repository already on GitHub, and is it public? Free GitHub Pages needs a public repository (or a
-   paid plan). I propose a GitHub Actions workflow that publishes only `ipad/`, run when `main` is pushed.
-2. Pages publishes from `main`, so the test page must be merged and pushed before the iPad checklist, i.e. before
-   acceptance. Is that fine, with S0 marked "on iPad test" until you report the numbers? ASSUMPTION - confirm.
-   (Note: `specs/workflow.md` says `master`; this repository's main branch is `main`. I will fix the wording only if
-   you want me to.)
+**Hosting (answered by the product owner 2026-11-20)**
+1. Repository: `https://github.com/Astrupskov/Bilo-assistent` (public). A GitHub Actions workflow publishes only
+   `ipad/` when `master` is pushed; the app is at `https://astrupskov.github.io/Bilo-assistent/`.
+2. S0 is merged into `master` and pushed before the iPad checklist; it stays "on iPad test" until the numbers are in.
 
 ## S1 – Map tiles
 - `python -m bilo_observator fetch --centre X Y` (or a bbox) for a 100 x 100 km area, EPSG:25832.
