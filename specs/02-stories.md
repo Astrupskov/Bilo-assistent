@@ -2,7 +2,7 @@
 
 | # | Story | Part | Status |
 |---|---|---|---|
-| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | planned, waiting for approval |
+| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | in progress |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
@@ -21,7 +21,7 @@ Goal: find out, before anything is built on it, whether a home-screen web app on
 - Shows GPS position, accuracy, speed and course live, and can record a short drive to a file to download.
 - Danish texts. Acceptance: the product owner runs the checklist on the iPad and reports the numbers.
 
-### S0 plan (proposed 2026-11-20, waiting for the product owner's approval)
+### S0 plan (approved by the product owner 2026-11-20; questions 1-2 below still open)
 S0 needs no O-Rens code and no prep code. Everything is in `ipad/`.
 
 **Where the test lives.** The test is built into the real app (`ipad/index.html`), not a separate page, so the
