@@ -1,5 +1,4 @@
 """S1: fetching a race package's map tiles (HTTP mocked at orens.fetch.wms.urlopen; no network)."""
-import json
 
 import numpy as np
 import pytest
@@ -230,3 +229,18 @@ def test_tiles_saved_are_the_pixels_received(tmp_path, wms):
     _fetch(out)
     with Image.open(out / "tiles" / _tile_files(out)[0]) as im:
         assert np.asarray(im.convert("RGB")).min() == 200
+
+
+def test_an_interrupt_mid_way_leaves_an_incomplete_manifest(tmp_path, wms):
+    out = tmp_path / "pkg"
+
+    def stop():
+        if len(wms.requests) >= 2:
+            raise KeyboardInterrupt
+        return False
+
+    with pytest.raises(KeyboardInterrupt):
+        _fetch(out, stop=stop)
+    m = read_manifest(out)
+    assert m["complete"] is False and m["bytes"] > 0
+    assert _fetch(out).complete
