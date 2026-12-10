@@ -186,36 +186,41 @@ time and the `out/` check image; then the full 100 x 100 km run when it suits yo
 - Write a compact spatial index to the package. Check images in `out/` for a known area.
 
 ### S3 plan (proposed 2026-12-10, waiting for the product owner's approval)
-Read in O-Rens: `src/orens/core/groups.py` (the Kort25 group table), `remove_color.py` (`group_mask`: exact colours
-plus CIELAB ΔE76 within 20, anchored to exact pixels), `specs/signatures.md`. Measured on O-Rens's real native crops
-(`tests/data/crops/havdrup_native_600`, `ejby_native_600`, read only).
+Read in O-Rens at master `0f9aee8` (what you have locally; S2 moves `prep/ORENS_COMMIT` to the same commit, which S3
+needs too): `src/orens/core/groups.py` (the Kort25 group table), `remove_color.py` (`group_parts`: exact colours plus
+CIELAB ΔE76 within 20, anchored to exact pixels), `shape_groups.py` (`split_shapes`: Trees and Spot heights found by
+shape, S53a), `specs/signatures.md`. Measured on O-Rens's real native crops (`tests/data/crops/havdrup_native_600`,
+`ejby_native_600`, read only).
 
 **What the colour groups give (measured on the crops)**
-- Hedges/trees: hedges are lines, Trægruppe are round dots about 8-10 px (10-12 m) across: told apart by shape.
+- O-Rens already tells Trægruppe from Levende hegn (its Trees group, S53a) and finds spot heights (dot + number), and
+  its Building fill now holds grey buildings, silos and tanks (`#919191`, S118). S3 uses these as they are.
 - Paths and Boundaries are dashed (gaps of 3-4 px); contours are broken where text, paths or roads lie on top. A
   closing of 5 px joins them into whole lines. Contour height labels ("28", "32") are in the contour colour.
 - Fills (buildings, built-up grey, wood, ...) are cut by every line drawn over them, and the masks have hundreds of
   1-3 px specks from text edges: small specks are dropped.
-- Speed: `group_mask` costs about 30 ms per call whatever the window size (it scans a 16 MB colour table), so 15 groups
-  on one 512 px tile take 1.1 s (7-8 hours for 24,649 level-0 tiles). On blocks of 4 x 4 tiles (2,048 px) it takes
-  2.6 s per block: **about 1-1.5 hours for 100 x 100 km**. So the work is done in blocks of 4 x 4 level-0 tiles plus a
-  32 px margin from the neighbour tiles (13 MB per block, uint8; the area is never held in one image).
+- Speed: a colour mask costs about 30 ms per call whatever the window size, so tile by tile (24,649 level-0 tiles x
+  17 groups) would take about 8 hours. On blocks of 4 x 4 tiles (2,048 px) `split_shapes` plus 17 core masks take
+  4.5 s per block here: **about 2 hours for 100 x 100 km**. So the work is done in blocks of 4 x 4 level-0 tiles plus
+  a margin of 160 px from the neighbour tiles (O-Rens's `shape_groups.PAD`; about 17 MB per block, uint8; the area is
+  never held in one image).
 
 **Object types** (ASSUMPTION - confirm: the list, the Danish names and the size limits)
 | Type (Danish, shown on the iPad later) | From group | Shape | Rule |
 |---|---|---|---|
-| Trægruppe | Hedges/trees | point | round component 40-200 px (≈ 60-300 m²) → its centre |
-| Levende hegn | Hedges/trees | line | every other component, after a 5 px closing |
+| Trægruppe | Trees (O-Rens, by shape) | point | the centre of each tree disc |
+| Levende hegn | Hedges/trees (trees already taken out) | line | after a 5 px closing |
+| Kote | Spot heights (O-Rens, by shape) | point | the centre of the dot (its number belongs to it) |
 | Kilde | Water | point | round component under 60 px |
 | Vandløb/grøft | Water | line | every other component |
 | Sti | Paths | line | dashes joined by a 5 px closing |
 | Højdekurve | Contours | line | joined by a 5 px closing; lines shorter than 25 m dropped (removes most height labels) |
 | Grænse | Boundaries | line | dashes joined by a 5 px closing |
-| Bygning | Building fill | area | corners; buildings under 20 px (≈ 30 m²) dropped |
+| Bygning | Building fill (black and grey buildings, silos, tanks) | area | corners; under 20 px (≈ 30 m²) dropped |
 | Bebyggelse, Industri, Bykerne, Park, Skov, Hede, Vådområde, Sportsanlæg | the fill groups (Wetland together with Wetland stripes) | area | corners; areas under 100 px (≈ 150 m²) dropped |
 
-Not objects: Water names (text) and Roads/rail/buildings (roads and intersections are S2; railways and grey outlined
-buildings `#919191` share colours with roads, so they go to the parking lot).
+Not objects: Water names (text) and Roads/rail (roads and intersections are S2; railways share the road colours,
+so they go to the parking lot).
 
 **Geometry** (all in EPSG:25832 from the tile grid; a pixel centre is `minx + (col + 0.5) * 1.25`, `maxy - (row + 0.5) * 1.25`)
 - Point: centre of the component.
@@ -251,7 +256,7 @@ python -m bilo_observator objects --package packages\<name>
 **Files**
 | File | Change |
 |---|---|
-| `prep/src/bilo_observator/objects.py` (new) | Blocks, masks through `orens.core.remove_color.group_mask`, cleaning, points/lines/corners, object numbers across blocks. |
+| `prep/src/bilo_observator/objects.py` (new) | Blocks, `orens.core.shape_groups.split_shapes` and `orens.core.remove_color.group_parts` (core only), cleaning, points/lines/corners, object numbers across blocks. |
 | `prep/src/bilo_observator/objindex.py` (new) | Writes and reads `objects.bin` / `index.json`, with size checks (the reader is what S4 copies to JavaScript). |
 | `prep/src/bilo_observator/cli.py` | `objects` command (thin). |
 | `prep/tests/test_s3_*.py` (new) | See "Tests first". |
@@ -272,7 +277,7 @@ OpenCV are already in `requirements.txt`).
    corners; check image saved in `out/` and described.
 6. Command: an incomplete package is refused; stop and resume give the same result as one run; nothing is written
    outside `<package>/objects/` and the manifest; the manifest keeps its S1 fields.
-7. Slow test: time for one 4 x 4 block of real-looking tiles, to confirm the 1-1.5 hour estimate.
+7. Slow test: time for one 4 x 4 block of real-looking tiles, to confirm the 2 hour estimate.
 8. Full quick suite passes; `security-reviewer` for T1, T2, T6, T7, T9 before the merge.
 
 **Risks**
@@ -291,7 +296,7 @@ printed counts, size and time, and look at the check image in `out/`.
 **Cost**
 - Tokens: medium to high. The largest prep story so far (two new modules, about 30 tests, line tracing written here
   because no new package is allowed). One session, plus one `security-reviewer` read.
-- Your time: plan review (15 min), diff review (30 min), trial run and check image (15 min), full run (1-2 hours,
+- Your time: plan review (15 min), diff review (30 min), trial run and check image (15 min), full run (about 2 hours,
   unattended).
 
 ## S4 – iPad: map
