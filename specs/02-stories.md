@@ -5,7 +5,7 @@
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | built, waiting for review and a trial run |
 | S2 | Road intersections from GeoDanmark | prep | not started |
-| S3 | Map objects from the Kort25 colour groups | prep | not started |
+| S3 | Map objects from the Kort25 colour groups | prep | plan waiting for approval |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
@@ -184,6 +184,115 @@ time and the `out/` check image; then the full 100 x 100 km run when it suits yo
 ## S3 – Map objects
 - Classify each tile with O-Rens's colour groups; turn each group into objects: points, lines, area corners.
 - Write a compact spatial index to the package. Check images in `out/` for a known area.
+
+### S3 plan (proposed 2026-12-10, waiting for the product owner's approval)
+Read in O-Rens: `src/orens/core/groups.py` (the Kort25 group table), `remove_color.py` (`group_mask`: exact colours
+plus CIELAB ΔE76 within 20, anchored to exact pixels), `specs/signatures.md`. Measured on O-Rens's real native crops
+(`tests/data/crops/havdrup_native_600`, `ejby_native_600`, read only).
+
+**What the colour groups give (measured on the crops)**
+- Hedges/trees: hedges are lines, Trægruppe are round dots about 8-10 px (10-12 m) across: told apart by shape.
+- Paths and Boundaries are dashed (gaps of 3-4 px); contours are broken where text, paths or roads lie on top. A
+  closing of 5 px joins them into whole lines. Contour height labels ("28", "32") are in the contour colour.
+- Fills (buildings, built-up grey, wood, ...) are cut by every line drawn over them, and the masks have hundreds of
+  1-3 px specks from text edges: small specks are dropped.
+- Speed: `group_mask` costs about 30 ms per call whatever the window size (it scans a 16 MB colour table), so 15 groups
+  on one 512 px tile take 1.1 s (7-8 hours for 24,649 level-0 tiles). On blocks of 4 x 4 tiles (2,048 px) it takes
+  2.6 s per block: **about 1-1.5 hours for 100 x 100 km**. So the work is done in blocks of 4 x 4 level-0 tiles plus a
+  32 px margin from the neighbour tiles (13 MB per block, uint8; the area is never held in one image).
+
+**Object types** (ASSUMPTION - confirm: the list, the Danish names and the size limits)
+| Type (Danish, shown on the iPad later) | From group | Shape | Rule |
+|---|---|---|---|
+| Trægruppe | Hedges/trees | point | round component 40-200 px (≈ 60-300 m²) → its centre |
+| Levende hegn | Hedges/trees | line | every other component, after a 5 px closing |
+| Kilde | Water | point | round component under 60 px |
+| Vandløb/grøft | Water | line | every other component |
+| Sti | Paths | line | dashes joined by a 5 px closing |
+| Højdekurve | Contours | line | joined by a 5 px closing; lines shorter than 25 m dropped (removes most height labels) |
+| Grænse | Boundaries | line | dashes joined by a 5 px closing |
+| Bygning | Building fill | area | corners; buildings under 20 px (≈ 30 m²) dropped |
+| Bebyggelse, Industri, Bykerne, Park, Skov, Hede, Vådområde, Sportsanlæg | the fill groups (Wetland together with Wetland stripes) | area | corners; areas under 100 px (≈ 150 m²) dropped |
+
+Not objects: Water names (text) and Roads/rail/buildings (roads and intersections are S2; railways and grey outlined
+buildings `#919191` share colours with roads, so they go to the parking lot).
+
+**Geometry** (all in EPSG:25832 from the tile grid; a pixel centre is `minx + (col + 0.5) * 1.25`, `maxy - (row + 0.5) * 1.25`)
+- Point: centre of the component.
+- Line: skeleton (scikit-image) traced into polylines, simplified to within 1.5 m (OpenCV `approxPolyDP`). The iPad
+  then measures to the nearest point on the line (decision 2026-11-20).
+- Area: outline (OpenCV `findContours`), simplified to within 2.5 m, and a **corner** is a vertex where the outline
+  turns more than 30° (overview, ASSUMPTION - confirm). Only corners are stored (decision: nearest corner).
+- Block edges: geometry is cut at the block's own edge; corners that come from the cut are never kept (the 32 px margin
+  shows the true outline), and an object that crosses a block edge keeps **one object number**, so the iPad can show
+  "3 nearest objects" as three different things, not three corners of one wood.
+
+**Race package additions** (fixed names only, T2; nothing else in the package changes)
+```
+<package>/objects/index.json     small JSON: format, crs, origin, cell size, grid size, type table, counts, byte offsets
+<package>/objects/objects.bin    fixed little-endian layout, no pickle (T1)
+<package>/manifest.json          one new key "objects": {format, types, counts per type, bytes, seconds, complete}
+```
+`objects.bin`: a grid of 1 km cells (100 x 100 for a full area). Per cell a list of parts; a part is
+`object number (u32), type (u8), shape (u8), vertex count (u16), first vertex (u32)`; vertices are `x, y (u16)` in
+decimetres from the cell's corner (lines are cut at cell edges, so this always fits). The iPad reads the cells around
+the car only. Estimate from the crops: 13 km of lines and 1,000-2,700 corners per km², so **about 50-200 MB for
+100 x 100 km**; hard limit 500 MB (ASSUMPTION - confirm), checked while writing (PC) and when importing (S4).
+
+**Command** (offline: no key, no network)
+```
+python -m bilo_observator objects --package packages\<name>
+```
+- Needs a complete package (`complete: true` from S1); refuses otherwise with a clear message.
+- Progress line every 10 blocks: blocks done / total, objects so far, time left. Ctrl+C stops after the current block;
+  running the same command again continues (finished blocks are kept in `objects/work/`, removed at the end).
+- Prints counts per type, size and time; the same go in the manifest.
+
+**Files**
+| File | Change |
+|---|---|
+| `prep/src/bilo_observator/objects.py` (new) | Blocks, masks through `orens.core.remove_color.group_mask`, cleaning, points/lines/corners, object numbers across blocks. |
+| `prep/src/bilo_observator/objindex.py` (new) | Writes and reads `objects.bin` / `index.json`, with size checks (the reader is what S4 copies to JavaScript). |
+| `prep/src/bilo_observator/cli.py` | `objects` command (thin). |
+| `prep/tests/test_s3_*.py` (new) | See "Tests first". |
+| `tools/s3_check_image.py` (new) | Check image in `out/`: the objects drawn over the map tiles (one colour per type, corners as squares, points as circles). |
+| `specs/02-stories.md`, `specs/decisions.md`, `specs/parking-lot.md` | Status, decisions, railways and grey buildings. |
+No change to S1's files (`package.py`, `tilegrid.py`), so S2 can work beside it. No new packages (scikit-image and
+OpenCV are already in `requirements.txt`).
+
+**Tests first** (synthetic tiles drawn with the exact legend colours, plus the real O-Rens crops; no network)
+1. Shapes: a Trægruppe dot gives one point at its centre (±1 m); a hedge gives one line with the right ends (±2 m);
+   a dashed path with 4 px gaps is one object; a rectangular building gives its 4 corners (±1.5 m), an L-shaped one 6;
+   a round pond-like area gives no false corners; specks of 1-3 px give nothing.
+2. Coordinates: hand-computed EPSG:25832 values for a pixel in a known tile (T9).
+3. Block edges: a line and a building drawn across a block edge give one object number each, and no corners on the cut.
+4. Index: write then read gives every part back; the right cells are found for a point; a truncated, oversized or
+   wrong-format file gives a readable error; a part never spills out of its cell.
+5. Real crops: the Havdrup crop gives the Trægruppe dots one sees (about 30), the stream as a line, and its buildings'
+   corners; check image saved in `out/` and described.
+6. Command: an incomplete package is refused; stop and resume give the same result as one run; nothing is written
+   outside `<package>/objects/` and the manifest; the manifest keeps its S1 fields.
+7. Slow test: time for one 4 x 4 block of real-looking tiles, to confirm the 1-1.5 hour estimate.
+8. Full quick suite passes; `security-reviewer` for T1, T2, T6, T7, T9 before the merge.
+
+**Risks**
+- The thresholds above (dot size, closing, corner angle, minimum sizes) are first guesses from two small crops. The
+  check images on a real trial package are where they get tuned; tuning is cheap (constants, one re-run).
+- Contours and built-up blocks are everywhere, so "3 nearest" will often be contours and block corners. That matches
+  "all object types first"; S5/S6 remove types after testing (decision 2026-11-20).
+- Corners of fill areas are cut by roads, so built-up grey gives corners at every street edge.
+- Run time is measured here on 4 cores; your PC may be faster or slower. Parallel blocks would cut it, but are not
+  planned (parking lot) unless the trial run is too slow.
+- I cannot see a real 100 x 100 km package: everything is tested on synthetic tiles and the O-Rens crops.
+
+**Your part after the code**: run `objects` on the 10 x 10 km trial package from S1 (a minute or two), send me the
+printed counts, size and time, and look at the check image in `out/`.
+
+**Cost**
+- Tokens: medium to high. The largest prep story so far (two new modules, about 30 tests, line tracing written here
+  because no new package is allowed). One session, plus one `security-reviewer` read.
+- Your time: plan review (15 min), diff review (30 min), trial run and check image (15 min), full run (1-2 hours,
+  unattended).
 
 ## S4 – iPad: map
 - Import the package from Files, store it offline, show the Kort25 tiles in EPSG:25832 with the GPS position.
