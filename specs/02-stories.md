@@ -4,7 +4,7 @@
 |---|---|---|---|
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | built, waiting for review and a trial run |
-| S2 | Road intersections from GeoDanmark | prep | in progress |
+| S2 | Road intersections from GeoDanmark | prep | built, waiting for review and a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
@@ -191,8 +191,9 @@ Read in O-Rens (master 0f9aee8): `orens.fetch.vector` (`fetch_vector`, S37a/S58b
   checked, heights z and `status` kept, the class `vejmidtetype/vejkategori` (e.g. `Vej/Lille vej`, `Sti/...`), resume
   from `<file>.part`. Written to O-Rens's checked SQLite vector file (`vector_store`). Used as it is.
 - It refuses areas over 50 km per side (`checked_race_area`). The prep app splits the race area (plus a 500 m margin,
-  so crossings on the edge are complete) into **blocks of at most 25 x 25 km** (16 for 100 x 100 km), one vector file
-  each. A finished block is not fetched again; a stopped block continues from its part file.
+  so crossings on the edge are complete) into **equal blocks of at most 30 km a side** (16 blocks of about 25 x 25 km
+  for 100 x 100 km), one vector file each. A finished block is not fetched again; a stopped block is fetched again from
+  its start (O-Rens resumes per layer, and there is only one).
 - `fetch_vector` is not in prep/ORENS_COMMIT (c98ef91, 2026-11-19). **ORENS_COMMIT is moved to O-Rens master 0f9aee8**
   (what the product owner has locally; S1 was already tested against it). `orens.vector_store` is added to the allowed
   O-Rens imports.
@@ -253,7 +254,7 @@ level-0 tiles around a point and draws the intersections (red circles, number of
    4 arcs with 4 roads gives 4 intersections of 3 arms; two T's 15 m apart give two.
 2. Filters: paths and roads under construction are left out; a road fetched in two blocks counts once.
 3. Edges: a crossing just outside the area is not written; one just inside, whose roads leave the area, is.
-4. Blocks: 100 x 100 km gives 16 blocks of at most 25 km that cover the area and its margin; each passes
+4. Blocks: 100 x 100 km gives 16 blocks of about 25 km that cover the area and its margin; each passes
    `checked_race_area`; an area outside Denmark or bigger than S1's limit is refused before any request.
 5. Fetch (fake WFS): every block fetched once; a second run makes no requests; a stopped run continues; a 403 stops
    with a readable message; the fake key is in no file and no printed output.
