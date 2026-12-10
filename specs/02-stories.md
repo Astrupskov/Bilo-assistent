@@ -3,7 +3,7 @@
 | # | Story | Part | Status |
 |---|---|---|---|
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
-| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
+| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | plan waiting for approval |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
@@ -88,6 +88,93 @@ ASSUMPTION - confirm: track file format is CSV (time, latitude, longitude, accur
 - Writes the race package folder: tiles + `manifest.json` (area, levels, tile count, size, O-Rens commit).
 - Reports the measured size and time. The user runs the fetch; the agent tests with a mocked HTTP layer.
 - Also: port `tests/test_secret_guard.py` and a key helper from O-Rens, or reuse O-Rens's helper.
+
+### S1 plan (proposed 2026-12-10, waiting for the product owner's approval)
+Read in O-Rens (`src/orens/fetch/tiles.py`, `tile_cache.py`, `wms.py`, `area.py`, `keystore.py`, `limits.py`).
+
+**What O-Rens gives and where it does not fit a 100 x 100 km package**
+- `TileKey` (grid from `GRID_ORIGIN`, 512 px tiles, `file_name` made from the grid only) and `fetch_tile` (same-host
+  HTTPS, size and time limits, PNG of exactly 512 x 512, key removed from errors): used as they are.
+- `tiles_for` returns at most 120 tiles nearest the centre (it is made for a screen view), so it cannot list a whole
+  race area. The prep app lists the tiles itself from `TileKey` / `GRID_ORIGIN` / `LEVELS` (a few lines, same
+  formula); a test checks that it gives the same tiles as `tiles_for` on a small area.
+- `TileCache` is a cache that removes old tiles above 500 MB. It is used for the package's tile folder with
+  `max_bytes` set far above the package limit, so nothing is ever removed; `get` re-checks a tile on disk (PNG only,
+  exact size) and removes a broken one, which gives resume for free.
+- `fetch_tile` does not retry; `_get_tile` does but is private. The prep app retries a tile itself on a `FetchError`
+  marked `retry` (network, HTTP 5xx), 2 more times, 3 s apart (O-Rens's numbers); a key error stops at once.
+- O-Rens's race-area limit (`checked_race_area`, 50 km per side) is for its own maps and is not used here.
+
+**Tile counts for 100 x 100 km (measured with the grid formula)**: L0 24,649, L1 6,241, L2 1,600, L3 400-420,
+L4 100-121, L5 25-36: about **33,000 tiles**, as the overview estimated. Size per tile is unknown until a real fetch;
+at 50-150 KB per tile that is 1.6-5 GB, so S1's first real run is a small trial area (see "Your part").
+
+**Command**
+```
+python -m bilo_observator fetch --centre 575000 6225000 [--size-km 100] [--levels 0-5] --out packages\<name>
+python -m bilo_observator fetch --bbox MINX MINY MAXX MAXY --out packages\<name>
+```
+- Area checked before any request: finite numbers, inside Denmark's box (`orens.geo.DENMARK_BBOX`), at most 100 km
+  on each side, at most 40,000 tiles (T1). ASSUMPTION - confirm: 100 km and 40,000 tiles as hard limits.
+- Free disk space is checked against an estimate before starting (ASSUMPTION - confirm: 150 KB per tile + 1 GB margin).
+- Progress line every 100 tiles: done / total, MB so far, tiles per minute, time left. Ctrl+C stops after the
+  current tile; running the same command again continues (tiles already on disk are checked, not fetched again).
+- At the end it prints the measured size and time; both go in the manifest.
+- The key: reuse O-Rens's `orens.keystore.current_key()` (the `DATAFORDELER_APIKEY` variable when run from source,
+  else Bilo-Kort's key in Windows Credential Manager). The key is passed to `fetch_tile` only, never printed,
+  logged or written. No key: a clear message and exit code 2. `orens.keystore` is added to the allowed O-Rens imports.
+
+**Race package layout** (folder chosen with `--out`; names from the grid or fixed names only, T2)
+```
+<package>/manifest.json
+<package>/tiles/kort25_L<level>_<col>_<row>.png
+```
+`manifest.json`: `format` (1), `created`, `complete` (false until every tile is there), `crs` (EPSG:25832),
+`area` (the requested bbox), `grid` (origin, tile px, metres per pixel per level), `levels`, `tiles` (count per level
+and total), `bytes`, `fetch_seconds`, `prep_version`, `orens_commit`. Written through a temp file and replaced on
+success; written at the start (`complete: false`) and at the end. No key, URL or request text in it.
+
+**Files**
+| File | Change |
+|---|---|
+| `prep/src/bilo_observator/tilegrid.py` (new) | Area checks and the list of tiles per level for a bbox. |
+| `prep/src/bilo_observator/package.py` (new) | Fetch loop: skip tiles on disk, fetch with retry, progress, stop, manifest. HTTP only through `orens.fetch`. |
+| `prep/src/bilo_observator/cli.py` | `fetch` command (thin). |
+| `prep/tests/test_s1_tilegrid.py`, `test_s1_package.py`, `test_s1_cli.py` (new) | See "Tests first". |
+| `prep/tests/test_secret_guard.py` (new) | Ported from O-Rens unchanged except the hook's path (the hook is the same file). |
+| `prep/tests/test_scaffold.py` | `orens.keystore` added to the allowed imports. |
+| `tools/s1_overview.py` (new) | Check image: the L5 tiles of a package joined into one picture in `out/`. |
+| `specs/02-stories.md`, `specs/decisions.md` | Status and decisions. |
+
+**Tests first** (HTTP mocked at `orens.fetch.wms.urlopen` with real 512 x 512 PNGs; no network)
+1. Tile list: counts per level for a 100 x 100 km area; every corner of the area is covered at every level; same
+   tiles as `tiles_for` on a small area; bad numbers, outside Denmark, over 100 km and over 40,000 tiles refused.
+2. Fetch: a small area writes every tile and a complete manifest with the right fields and counts.
+3. Resume: a second run makes no requests; a broken or cut-off tile on disk is fetched again; a stop half-way leaves
+   `complete: false` and the next run finishes it.
+4. Errors: a network error is retried then succeeds; a 403 stops at once with a readable message; a non-PNG or
+   wrong-size answer stops; no temp files are left after a failure.
+5. Key safety: the fake key appears in no file of the package and in no printed output, including errors.
+6. Paths: nothing is written outside `--out`; the CLI's `--help`, missing key and bad area give exit codes.
+7. `test_secret_guard.py` (ported) and the full quick suite pass.
+
+**Risks**
+- Package size: if Kort25 tiles are large, 100 x 100 km at level 0 may pass S0's 2 GB. The trial run shows it early;
+  then the fix (e.g. fewer levels or a smaller area) is a decision for you, not built in S1.
+- Fetch time: about 33,000 requests one after another, probably several hours (O-Rens S25 measured 300 MP in 86 s in
+  big tiles; small tiles cost more per pixel). Stop/resume makes this safe to split over evenings.
+- Datafordeler's terms for 33,000 requests (open question in the overview); the fetch is one request at a time with
+  no parallel requests.
+- 33,000 files in one folder is fine on Windows; how the iPad imports them (one file or a folder) is S4's question.
+- I cannot reach Datafordeler: everything is tested with a mocked HTTP layer; size and time come from your run.
+
+**Your part after the code**: run a trial of 10 x 10 km (about 340 tiles, a few minutes), send me the printed size and
+time and the `out/` check image; then the full 100 x 100 km run when it suits you.
+
+**Cost**
+- Tokens: medium. O-Rens's fetch code is already read; three small modules, about 25 tests, one ported test file.
+  One session. `security-reviewer` for T1, T2, T3, T6, T7 before the merge is one extra read.
+- Your time: plan review (10 min), diff review (20 min), trial run (10 min), full run (hours, unattended).
 
 ## S2 – Intersections
 - Fetch GeoDanmark `Vejmidte` for the area (Datafordeler WFS, same key), build the road graph, write every node with
