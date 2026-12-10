@@ -11,6 +11,7 @@ a stopped or failed block is fetched again from its start (O-Rens resumes per la
 The key is passed to `fetch_vector` only; it is never written, printed or logged.
 """
 import math
+import sqlite3
 import time
 from collections import namedtuple
 from dataclasses import dataclass
@@ -87,7 +88,7 @@ def _readable(path, block):
     try:
         with vector_store.open_store(path) as s:
             return tuple(s.area) == tuple(float(v) for v in block.bbox)
-    except (OSError, ValueError):                 # VectorFileError is a ValueError; sqlite errors are caught there
+    except (OSError, ValueError, sqlite3.Error):  # VectorFileError is a ValueError; a damaged page is DatabaseError
         return False
 
 
@@ -113,12 +114,14 @@ def fetch_roads(folder, area, api_key, *, progress=None, stop=None, clock=time.m
     return RoadFetch(len(all_blocks), fetched, clock() - start)
 
 
-def _line_key(cls, xy):
-    return cls, np.round(xy / COORD_M).astype(np.int64).tobytes()
+def _line_key(cls, status, xy, z):
+    zk = None if z is None else np.round(np.asarray(z, float) / COORD_M).astype(np.int64).tobytes()
+    return cls, status, np.round(xy / COORD_M).astype(np.int64).tobytes(), zk
 
 
 def read_roads(folder, area):
-    """Every road line of the area's blocks, each once (a line crossing a block edge is in both files).
+    """Every road line of the area's blocks, each once (a line crossing a block edge is in both files; the same class,
+    status, points and heights to COORD_M is the same line).
     RoadsError when a block is missing or its file is broken."""
     out, seen = [], set()
     for b in blocks(area):
@@ -135,12 +138,13 @@ def read_roads(folder, area):
                         xy = np.asarray(part, float).reshape(-1, 2)
                         if len(xy) < 2:
                             continue
-                        key = _line_key(f.cls, xy)
+                        z = None if f.z is None else np.asarray(f.z[k], float)
+                        st = status if isinstance(status, str) else ""
+                        key = _line_key(f.cls, st, xy, z)
                         if key in seen:
                             continue
                         seen.add(key)
-                        z = None if f.z is None else np.asarray(f.z[k], float)
-                        out.append(Road(f.cls, xy, z, status if isinstance(status, str) else ""))
-        except (OSError, ValueError) as e:
+                        out.append(Road(f.cls, xy, z, st))
+        except (OSError, ValueError, sqlite3.Error) as e:
             raise RoadsError(f"the roads of block {b.col},{b.row} cannot be read: {e}") from None
     return out

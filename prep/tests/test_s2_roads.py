@@ -191,3 +191,26 @@ def test_read_roads_gives_each_line_once_with_class_status_and_heights(tmp_path,
 def test_read_roads_refuses_when_a_block_is_missing(tmp_path):
     with pytest.raises(RoadsError, match="not fetched"):
         roads.read_roads(_package(tmp_path), AREA)
+
+
+def test_a_truncated_block_file_is_fetched_again_and_read_refuses_it_with_a_message(tmp_path, wfs):
+    folder = _package(tmp_path)
+    roads.fetch_roads(folder, AREA, FAKE_KEY)
+    (b,) = roads.blocks(AREA)
+    path = roads.block_file(folder, b)
+    data = path.read_bytes()
+    path.write_bytes(data[:len(data) // 2])
+    assert roads.missing_blocks(folder, AREA) == [b]                 # not a crash
+    with pytest.raises(RoadsError):
+        roads.read_roads(folder, AREA)
+    roads.fetch_roads(folder, AREA, FAKE_KEY)
+    assert roads.missing_blocks(folder, AREA) == []
+
+
+def test_twin_lines_with_another_status_are_both_kept(tmp_path, monkeypatch, no_pause):
+    from orens.fetch import wms
+    monkeypatch.setattr(wms, "urlopen", FakeWfs([road("v.1", (X0, Y0), (X0 + 100, Y0)),
+                                                 road("v.2", (X0, Y0), (X0 + 100, Y0), status="Projekt godkendt")]))
+    folder = _package(tmp_path)
+    roads.fetch_roads(folder, AREA, FAKE_KEY)
+    assert sorted(r.status for r in roads.read_roads(folder, AREA)) == ["Gældende", "Projekt godkendt"]

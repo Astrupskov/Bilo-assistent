@@ -204,7 +204,8 @@ Read in O-Rens (master 0f9aee8): `orens.fetch.vector` (`fetch_vector`, S37a/S58b
    ASSUMPTION - confirm. A line fetched twice (it crosses a block edge) is kept once.
 2. Graph: GeoDanmark splits road centre lines where roads meet. A point counts the roads that touch it: 1 for each line
    that ends there, 2 for each line that passes through it as an inner vertex (a T-junction not split in the data).
-   Points closer than 0.1 m are one point. Line ends at the same point whose heights differ by 2 m or more
+   Points in the same or neighbouring 0.1 m cells are one point (added after the security review: two ends a few cm
+   apart across a cell edge were split). Line ends at the same point whose heights differ by 2 m or more
    (O-Rens's `DZ_MIN`; GeoDanmark sometimes shares a vertex between a bridge and the road below) are not joined.
 3. A point with **3 or more roads** is an intersection; its number of arms is that count.
 4. **Nearby junctions are not joined** (product owner, 2026-12-10): a roundabout or a dual carriageway gives one

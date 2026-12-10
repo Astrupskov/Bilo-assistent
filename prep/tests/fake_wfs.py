@@ -15,9 +15,13 @@ def road(fid, *pts, cls=("Vej", "Lille vej"), status="Gældende", z=10.0):
             "properties": {"vejmidtetype": cls[0], "vejkategori": cls[1], "status": status}}
 
 
+def _positions(c):
+    return [c] if isinstance(c[0], (int, float)) else [p for part in c for p in _positions(part)]
+
+
 def _touches(f, box):
-    xs = [c[0] for c in f["geometry"]["coordinates"]]
-    ys = [c[1] for c in f["geometry"]["coordinates"]]
+    pts = _positions(f["geometry"]["coordinates"])
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
     return min(xs) <= box[2] and max(xs) >= box[0] and min(ys) <= box[3] and max(ys) >= box[1]
 
 

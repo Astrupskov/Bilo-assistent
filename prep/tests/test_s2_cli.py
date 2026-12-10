@@ -99,3 +99,17 @@ def test_ctrl_c_stops_with_exit_code_3(tmp_path, wfs, key, capsys, monkeypatch):
     assert code == 3 and "run the same command again" in text
     assert not (folder / "intersections" / "intersections.json").exists()
     assert roads.missing_blocks(folder, AREA) == roads.blocks(AREA)
+
+
+def test_an_answer_o_rens_cannot_store_is_exit_code_1_not_a_crash(tmp_path, wfs, key, capsys):
+    rings = [[[X0, Y0, 1.0], [X0 + 1, Y0, 1.0], [X0, Y0 + 1, 1.0], [X0, Y0, 1.0]]] * 100_001
+    wfs.features = [{"type": "Feature", "id": "big", "properties": {"vejmidtetype": "Vej", "vejkategori": "x"},
+                     "geometry": {"type": "Polygon", "coordinates": rings}}]
+    code, text = _run(["intersections", "--package", str(_package(tmp_path))], capsys)
+    assert code == 1 and "could not be stored" in text and "Traceback" not in text and FAKE_KEY not in text
+
+
+def test_control_codes_in_class_names_are_not_printed(tmp_path, wfs, key, capsys):
+    wfs.features = [road("v.9", (X0, Y0), (X0 + 10, Y0), cls=("Vej", "x\x1b[2Jy"))]
+    code, text = _run(["intersections", "--package", str(_package(tmp_path))], capsys)
+    assert code == 0 and "\x1b" not in text and "Vej/x?[2Jy: 1" in text

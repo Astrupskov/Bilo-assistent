@@ -5,8 +5,11 @@ Rules (S2 plan, product owner 2026-12-10):
    status in STATUS_LEFT_OUT are left out, as O-Rens's drawing does. ASSUMPTION - confirm.
 2. GeoDanmark splits road centre lines where roads meet. A point counts the roads that touch it: 1 for each line that
    ends there, 2 for each line that passes through it as an inner vertex (a junction not split in the data). Points
-   closer than VERTEX_M are one point. Lines meeting there whose heights differ by DZ_MIN or more (a bridge sharing a
-   vertex with the road below; O-Rens's DZ_MIN) are not joined; an unknown height (-999 or none) joins the lowest.
+   in the same or neighbouring VERTEX_M grid cells are one point (so points less than VERTEX_M apart are always
+   joined, and points up to about 3 x VERTEX_M apart may be). Lines meeting there whose heights differ by DZ_MIN or more (a bridge sharing a
+   vertex with the road below; O-Rens's DZ_MIN) are not joined; an unknown height (-999 or none) joins the lowest
+   known level. ASSUMPTION - confirm: GeoDanmark rarely lacks heights; a bridge with heights over a road without
+   them would then count as an intersection.
 3. A point with MIN_ARMS or more roads is an intersection; its number of arms is that count.
 4. Nearby junctions are not joined (product owner, 2026-12-10): a roundabout gives one intersection per junction point.
 5. Only intersections inside the race area are kept.
@@ -91,16 +94,48 @@ def _split_by_height(z, w):
     return levels
 
 
+_NEIGHBOURS = ((1, 0), (0, 1), (1, 1), (1, -1))
+
+
+def _points(xy):
+    """(point number of each vertex, vertices per point): vertices in the same or neighbouring VERTEX_M cells are one
+    point (rule 2), so two vertices a few cm apart on either side of a cell edge are still joined."""
+    cell = np.floor(xy / VERTEX_M).astype(np.int64)
+    cells, inv = np.unique(cell, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    label = np.arange(len(cells))
+    lo = cells.min(axis=0) - 1
+    span = cells[:, 1].max() - lo[1] + 2
+    code = (cells[:, 0] - lo[0]) * span + (cells[:, 1] - lo[1])     # sorted like `cells` (np.unique sorts rows)
+    a_all, b_all = [], []
+    for dx, dy in _NEIGHBOURS:
+        target = code + dx * span + dy
+        j = np.searchsorted(code, target)
+        hit = (j < len(code)) & (code[np.minimum(j, len(code) - 1)] == target)
+        a_all.append(np.flatnonzero(hit))
+        b_all.append(j[hit])
+    a, b = np.concatenate(a_all), np.concatenate(b_all)
+    while len(a):                                                    # join neighbouring cells (label propagation)
+        m = np.minimum(label[a], label[b])
+        before = label.copy()
+        np.minimum.at(label, a, m)
+        np.minimum.at(label, b, m)
+        label = label[label]
+        if (label == before).all():
+            break
+    _, point = np.unique(label, return_inverse=True)
+    point = point.reshape(-1)[inv]
+    return point, np.bincount(point)[point]
+
+
 def find(roads, area):
     """The intersections of the kept roads inside `area` (minx, miny, maxx, maxy), by the module's rules."""
     xy, z, w = _vertices([r for r in roads if kept(r)])
     if not len(xy):
         return []
-    key = np.round(xy / VERTEX_M).astype(np.int64)
-    _, inv, counts = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-    inv = inv.reshape(-1)
+    inv, counts = _points(xy)
     arms = np.bincount(inv, weights=w)
-    shared = np.flatnonzero((counts[inv] >= 2) & (arms[inv] >= MIN_ARMS))    # shared by lines, 3 or more roads
+    shared = np.flatnonzero((counts >= 2) & (arms[inv] >= MIN_ARMS))    # shared by lines, 3 or more roads
     order = shared[np.argsort(inv[shared], kind="stable")]
     if not len(order):
         return []

@@ -1,6 +1,7 @@
 """Command line of the prep app: `python -m bilo_observator <command>`. Thin layer; no fetch or image logic here."""
 import argparse
 import signal
+import sqlite3
 
 from . import __version__, orens_link
 
@@ -34,7 +35,7 @@ def _on_ctrl_c(signum, frame):
     if _stop["asked"]:                  # a second Ctrl+C stops at once
         raise KeyboardInterrupt
     _stop["asked"] = True
-    print("\nStopping after the current tile (Ctrl+C again to stop at once) ...", flush=True)
+    print("\nStopping after the current tile or page (Ctrl+C again to stop at once) ...", flush=True)
 
 
 def _api_key():
@@ -113,6 +114,11 @@ def _fetch(args):
     return 0
 
 
+def _printable(text):
+    """Text from a service or a file, with anything that is not printable (e.g. terminal control codes) as '?'."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
 def _intersections(args):
     try:
         orens_link.ensure_importable()
@@ -147,8 +153,12 @@ def _intersections(args):
     except FetchError as e:
         print(f"Fetch stopped: {e}\nThe finished blocks are kept; run the same command again to continue.")
         return 1
-    except OSError as e:
-        print(f"Fetch stopped: could not write the roads ({e.strerror or e}).\n"
+    except (OSError, sqlite3.Error) as e:
+        print(f"Fetch stopped: could not write the roads ({getattr(e, 'strerror', None) or e}).\n"
+              "The finished blocks are kept; run the same command again to continue.")
+        return 1
+    except ValueError as e:                     # O-Rens's VectorFileError: an answer it cannot store
+        print(f"Fetch stopped: the road service's answer could not be stored ({_printable(e)}).\n"
               "The finished blocks are kept; run the same command again to continue.")
         return 1
     finally:
@@ -165,7 +175,7 @@ def _intersections(args):
         print(f"Error: could not write the intersections ({e.strerror or e})")
         return 1
     for cls, n in per_class.items():
-        print(f"  {cls}: {n:,}")
+        print(f"  {_printable(cls)}: {n:,}")
     print(f"Done: {len(points):,} intersections from {len(all_roads):,} road lines "
           f"({f.fetched} blocks fetched now). Time: {_duration(f.seconds)}\nFile: {path}")
     return 0

@@ -172,3 +172,24 @@ def test_a_road_net_the_size_of_a_100_km_area_takes_seconds_not_minutes():
     pts = ix.find(rs, (X0 - 1, Y0 - 1, X0 + n * step + 1, Y0 + n * step + 1))
     assert time.monotonic() - t < 30
     assert len(pts) == (n - 1) * (n - 1) * 1 + 2 * (n - 1)        # every inner grid point: 4 arms; the edges: 3
+
+
+def test_ends_a_few_centimetres_apart_across_a_cell_edge_are_one_point():
+    # 0.04 and 0.06 m round to different 0.1 m cells; they are neighbours, so one point
+    roads = [rd((0.04, 0.04), (100, 0)), rd((0.06, 0.04), (-100, 0)), rd((0.05, 0.06), (0, 100)),
+             rd((0.051, 0.039), (0, -100))]
+    (p,) = ix.find(roads, AREA)
+    assert p.arms == 4 and abs(p.x - X0 - 0.05) < 0.01
+
+
+def test_junctions_half_a_metre_apart_stay_apart():
+    roads = [rd((0, 0), (-100, 0)), rd((0, 0), (0, 100)), rd((0, 0), (0.5, 0)),
+             rd((0.5, 0), (100, 0)), rd((0.5, 0), (0.5, -100))]
+    assert found(roads) == [(0.0, 0.0, 3), (0.5, 0.0, 3)]
+
+
+def test_a_bridge_with_heights_over_a_road_without_them_counts_as_an_intersection_assumption():
+    # ASSUMPTION - confirm (intersections.py rule 2): unknown heights join the lowest known level
+    below = rd((-100, 0), (0, 0), (100, 0), z=None)
+    bridge = [rd((0, -100, 16), (0, 0, 16)), rd((0, 0, 16), (0, 100, 16))]
+    assert found([below, *bridge]) == [(0.0, 0.0, 4)]
