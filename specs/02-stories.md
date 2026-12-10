@@ -3,7 +3,7 @@
 | # | Story | Part | Status |
 |---|---|---|---|
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
-| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | plan waiting for approval |
+| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | built, waiting for review and a trial run |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
@@ -89,7 +89,7 @@ ASSUMPTION - confirm: track file format is CSV (time, latitude, longitude, accur
 - Reports the measured size and time. The user runs the fetch; the agent tests with a mocked HTTP layer.
 - Also: port `tests/test_secret_guard.py` and a key helper from O-Rens, or reuse O-Rens's helper.
 
-### S1 plan (proposed 2026-12-10, waiting for the product owner's approval)
+### S1 plan (approved by the product owner 2026-12-10)
 Read in O-Rens (`src/orens/fetch/tiles.py`, `tile_cache.py`, `wms.py`, `area.py`, `keystore.py`, `limits.py`).
 
 **What O-Rens gives and where it does not fit a 100 x 100 km package**
@@ -144,6 +144,7 @@ success; written at the start (`complete: false`) and at the end. No key, URL or
 | `prep/tests/test_secret_guard.py` (new) | Ported from O-Rens unchanged except the hook's path (the hook is the same file). |
 | `prep/tests/test_scaffold.py` | `orens.keystore` added to the allowed imports. |
 | `tools/s1_overview.py` (new) | Check image: the L5 tiles of a package joined into one picture in `out/`. |
+| `prep/src/bilo_observator/overview.py` (new, added while building) | The joining code for the check image, so it is tested. |
 | `specs/02-stories.md`, `specs/decisions.md` | Status and decisions. |
 
 **Tests first** (HTTP mocked at `orens.fetch.wms.urlopen` with real 512 x 512 PNGs; no network)

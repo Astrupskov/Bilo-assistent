@@ -15,3 +15,6 @@
   writes 100 MB steps to OPFS from a Web Worker, records tracks as CSV.
 - 2026-11-20: GitHub repository `Astrupskov/Bilo-assistent` (public); GitHub Pages publishes `ipad/` from `master`.
   S0 is merged and pushed before the iPad test.
+- 2026-12-10: S1 plan approved (`specs/02-stories.md`): the prep app lists a race area's tiles itself on O-Rens's
+  grid (`tiles_for` stops at 120 tiles), fetches through `orens.fetch.fetch_tile` into a `TileCache` folder that
+  never removes tiles, coarse levels first, and reuses O-Rens's key helper `orens.keystore.current_key()`.
