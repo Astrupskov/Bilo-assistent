@@ -15,8 +15,10 @@ Per window of the map (a block of level-0 tiles with a margin from its neighbour
 All thresholds are first guesses from O-Rens's real crops (S3 plan, ASSUMPTION - confirm) and are tuned on the
 check images of a real package.
 """
+import hashlib
 import json
 import math
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,7 +29,7 @@ from orens.core.groups import KORT25
 from orens.core.remove_color import group_parts
 from orens.core.shape_groups import PAD as SHAPES_PAD
 from orens.core.shape_groups import split_shapes
-from orens.fetch.tiles import TILE_PX, TileKey
+from orens.fetch.tiles import TILE_FILE_MAX_BYTES, TILE_PX, TileKey
 from orens.geo import replaced_on_success
 from PIL import Image
 from skimage.morphology import skeletonize
@@ -467,6 +469,8 @@ BLOCK_TILES = 4          # a block is 4 x 4 level-0 tiles (2,048 px): O-Rens's m
 WINDOW_PAD = SHAPES_PAD  # px of the neighbour tiles around a block (O-Rens's shape rules look this far)
 PROGRESS_EVERY = 10      # blocks between progress reports
 WORK_FORMAT = 1
+WORK_MAX_BYTES = 256 * 2 ** 20     # a work file of one block is far smaller (about 0.1-1 MB)
+WORK_MAX_ITEMS = 50_000_000
 OBJECTS_DIR = "objects"
 WORK_DIR = "work"
 
@@ -491,6 +495,9 @@ class Summary:
 
 def _read_tile(path):
     try:
+        if path.stat().st_size > TILE_FILE_MAX_BYTES:
+            raise ObjectsError(f"the map tile {path.name} is larger than a map tile can be; run fetch again to "
+                               "replace it")
         with Image.open(path, formats=["PNG"]) as im:
             if im.size != (TILE_PX, TILE_PX):
                 raise ObjectsError(f"the map tile {path.name} is {im.size[0]} x {im.size[1]} px, not {TILE_PX} x "
@@ -589,9 +596,10 @@ def _block_parts(found, grid, b):
     return out
 
 
-def _save_block(path, res, parts, b, block_tiles, area):
+def _save_block(path, res, parts, b, block_tiles, area, params):
     arrays = {
         "meta": np.array([WORK_FORMAT, res.n_labels, b.bi, b.bj, block_tiles], np.int64),
+        "params": params,
         "area": np.asarray(area, np.float64),
         "p_cell": np.array([c for c, *_ in parts], np.int32).reshape(-1, 2),
         "p_label": np.array([p[1] for p in parts], np.int64),
@@ -608,21 +616,58 @@ def _save_block(path, res, parts, b, block_tiles, area):
             np.savez_compressed(f, **arrays)
 
 
-def _load_block(path, b, block_tiles, area):
-    """The arrays of a finished block, or None if the file is missing, damaged or from another run."""
+_EDGE_KEY = re.compile(r"e(\d{1,2})_(in|out)_(top|bottom|left|right)")
+_WORK_KEYS = {"meta", "params", "area", "p_cell", "p_label", "p_type", "p_shape", "p_n", "verts"}
+
+
+def _params():
+    """What a finished block depends on besides its tiles: the type table, the thresholds and the O-Rens commit. A work
+    file made with other values is made again."""
+    text = json.dumps([[(t.name, t.shape, t.groups, t.min_px, t.close_px) for t in TYPES],
+                       [CLOSE_PX, DASH_CLOSE_PX, LINE_SIMPLIFY_PX, AREA_SIMPLIFY_PX, CORNER_DEG, EDGE_PX, MIN_TREE_PX,
+                        SPRING_HALF_PX, SPRING_PX, FILL_CLOSE_PX, WHITE_HOLE, KOTE_JOIN_PX, KOTE_DOT_SIDE,
+                        KOTE_DOT_AREA, WINDOW_PAD], _orens_commit()])
+    return np.frombuffer(hashlib.sha256(text.encode("utf-8")).digest(), np.uint8)
+
+
+def _load_block(path, b, block_tiles, area, params):
+    """The arrays of a finished block, or None if the file is missing, damaged, from another run or with values out
+    of range (threat model T1: work files are read as untrusted input)."""
     try:
+        if path.stat().st_size > WORK_MAX_BYTES:
+            return None
         with np.load(path, allow_pickle=False) as z:
-            d = {k: z[k] for k in z.files}
+            if len(z.files) > len(_WORK_KEYS) + 8 * len(TYPES):
+                return None
+            d = {}
+            for k in z.files:
+                if k not in _WORK_KEYS and not _EDGE_KEY.fullmatch(k):
+                    return None
+                d[k] = z[k]
+                if d[k].size > WORK_MAX_ITEMS:
+                    return None
         meta = d["meta"].tolist()
-        if (meta[0] != WORK_FORMAT or meta[2:] != [b.bi, b.bj, block_tiles]
+        if (len(meta) != 5 or meta[0] != WORK_FORMAT or meta[2:] != [b.bi, b.bj, block_tiles]
+                or not 0 <= meta[1] <= WORK_MAX_ITEMS
+                or not np.array_equal(d["params"], params)
                 or not np.array_equal(d["area"], np.asarray(area, np.float64))):
             return None
-        n = len(d["p_label"])
-        if not (len(d["p_cell"]) == len(d["p_type"]) == len(d["p_shape"]) == len(d["p_n"]) == n
-                and int(d["p_n"].sum()) == len(d["verts"]) and d["verts"].dtype == np.uint16):
+        n, n_labels = len(d["p_label"]), meta[1]
+        if not (d["p_cell"].shape == (n, 2) and len(d["p_type"]) == len(d["p_shape"]) == len(d["p_n"]) == n
+                and d["verts"].dtype == np.uint16 and d["verts"].ndim == 2 and d["verts"].shape[1] == 2
+                and int(d["p_n"].sum()) == len(d["verts"])):
             return None
+        if n and not (d["p_label"].min() >= 1 and d["p_label"].max() <= n_labels and d["p_n"].min() >= 1
+                      and d["p_type"].max() < len(TYPES) and d["p_shape"].max() <= CORNERS
+                      and d["p_cell"][:, 0].min() >= b.i0 and d["p_cell"][:, 0].max() < b.i1
+                      and d["p_cell"][:, 1].min() >= b.j0 and d["p_cell"][:, 1].max() < b.j1):
+            return None
+        for k, v in d.items():
+            m = _EDGE_KEY.fullmatch(k)
+            if m and (int(m.group(1)) >= len(TYPES) or v.ndim != 1 or (v.size and (v.min() < 0 or v.max() > n_labels))):
+                return None
         return d
-    except (OSError, ValueError, KeyError, EOFError, IndexError):
+    except Exception:          # any damage (zip, header, size, MemoryError): the block is made again
         return None
 
 
@@ -686,6 +731,19 @@ def _edges_of(d):
     return out
 
 
+def _remove_temp_files(out, work):
+    """Temporary files of an earlier run that was killed (fixed name patterns of this module and O-Rens's
+    replaced_on_success; nothing else is touched)."""
+    for folder, patterns in ((out, (".objects.parts.*.tmp", ".objects.vertices.*.tmp", ".objects.bin.*.tmp",
+                                    ".index.json.*.tmp")), (work, (".block_*.npz.*.tmp",))):
+        for pattern in patterns:
+            for p in folder.glob(pattern):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+
+
 def _write_manifest_objects(folder, entry):
     from .package import MANIFEST, read_manifest
     m = read_manifest(folder)
@@ -701,7 +759,7 @@ def _orens_commit():
     return orens_link.actual_commit(Path(orens.__file__).resolve().parents[2])
 
 
-def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, clock=time.monotonic,
+def build_objects(folder, *, block_tiles=None, progress=None, stop=None, clock=time.monotonic,
                   finder=None):
     """Find the map objects of a complete race package and write `<package>/objects/` (index.json, objects.bin) and
     the manifest's "objects" entry. Works offline from the package's level-0 tiles. `stop()` is asked before each
@@ -709,6 +767,7 @@ def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, 
     from .package import PackageError, read_manifest
     from .tilegrid import AreaError, tiles_in
     finder = finder or find_in_window
+    block_tiles = block_tiles or BLOCK_TILES
     folder = Path(folder)
     try:
         m = read_manifest(folder)
@@ -716,7 +775,8 @@ def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, 
         raise ObjectsError(str(e)) from None
     if m.get("complete") is not True:
         raise ObjectsError(f"the race package {folder} is not complete; run fetch again to finish it first")
-    if 0 not in (m.get("levels") or []):
+    levels = m.get("levels")
+    if not isinstance(levels, list) or 0 not in levels:
         raise ObjectsError(f"the race package {folder} has no level 0 tiles, which the objects are found in")
     try:
         keys = tiles_in(m.get("area"), 0)
@@ -730,15 +790,19 @@ def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, 
     work = out / WORK_DIR
     work.mkdir(parents=True, exist_ok=True)
     start = clock()
-    previous = float((m.get("objects") or {}).get("seconds", 0) or 0) if not (m.get("objects") or {}).get(
-        "complete") else 0.0
+    old = m.get("objects") if isinstance(m.get("objects"), dict) else {}
+    seconds = old.get("seconds")
+    previous = float(seconds) if (not old.get("complete") and isinstance(seconds, (int, float))
+                                  and math.isfinite(seconds) and seconds >= 0) else 0.0
+    _remove_temp_files(out, work)
+    params = _params()
     _write_manifest_objects(folder, {"format": objindex.FORMAT, "complete": False, "folder": OBJECTS_DIR,
                                      "seconds": previous})
 
     done = 0
     for b in blocks:
         path = _block_path(work, b)
-        if _load_block(path, b, block_tiles, area) is None:
+        if _load_block(path, b, block_tiles, area, params) is None:
             if stop is not None and stop():
                 seconds = previous + clock() - start
                 _write_manifest_objects(folder, {"format": objindex.FORMAT, "complete": False, "folder": OBJECTS_DIR,
@@ -746,12 +810,12 @@ def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, 
                 return Summary(len(blocks), done, 0, {}, 0, clock() - start, False)
             rgb, x0, y0, core, cut = _window(folder / "tiles", grid, b)
             res = finder(rgb, x0, y0, core=core, cut=cut)
-            _save_block(path, res, _block_parts(res.found, grid, b), b, block_tiles, area)
+            _save_block(path, res, _block_parts(res.found, grid, b), b, block_tiles, area, params)
         done += 1
         if progress is not None and (done % PROGRESS_EVERY == 0 or done == len(blocks)):
             progress(Progress(done, len(blocks), clock() - start))
 
-    info = _assemble(out, grid, blocks, block_tiles, area, work)
+    info = _assemble(out, grid, blocks, block_tiles, area, work, params)
     seconds = previous + clock() - start
     entry = {"format": objindex.FORMAT, "complete": True, "folder": OBJECTS_DIR, "objects": info["objects"],
              "per_type": info["per_type"], "parts": info["parts"], "vertices": info["vertices"],
@@ -769,7 +833,7 @@ def build_objects(folder, *, block_tiles=BLOCK_TILES, progress=None, stop=None, 
     return Summary(len(blocks), done, info["objects"], info["per_type"], info["bytes"], clock() - start, True)
 
 
-def _assemble(out, grid, blocks, block_tiles, area, work):
+def _assemble(out, grid, blocks, block_tiles, area, work, params):
     """Join the finished blocks: one number per object across block edges, then the index file."""
     offsets, total = {}, 0
     labels, types = [], []
@@ -777,7 +841,7 @@ def _assemble(out, grid, blocks, block_tiles, area, work):
     edges = {}
     by_pos = {(b.bi, b.bj): b for b in blocks}
     for b in blocks:
-        d = _load_block(_block_path(work, b), b, block_tiles, area)
+        d = _load_block(_block_path(work, b), b, block_tiles, area, params)
         if d is None:
             raise ObjectsError("a finished block of the objects is missing or damaged; run the command again")
         offsets[(b.bi, b.bj)] = total
@@ -810,7 +874,7 @@ def _assemble(out, grid, blocks, block_tiles, area, work):
     writer = IndexWriter(out, grid, [(t.name, objindex.SHAPE_NAMES[t.shape]) for t in TYPES])
     try:
         for b in blocks:
-            d = _load_block(_block_path(work, b), b, block_tiles, area)
+            d = _load_block(_block_path(work, b), b, block_tiles, area, params)
             if d is None:
                 raise ObjectsError("a finished block of the objects is missing or damaged; run the command again")
             ids = np.searchsorted(used, roots[d["p_label"].astype(np.int64) - 1 + offsets[(b.bi, b.bj)]])

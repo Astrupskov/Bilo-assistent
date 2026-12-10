@@ -253,7 +253,8 @@ class ObjectIndex:
             raise IndexError_("the object index has a cell pointing past its parts")
         ends = p["first"].astype(np.int64) + p["n"]
         if (np.any(ends > self.n_vertices) or np.any(p["type"] >= len(self.types)) or np.any(p["shape"] > CORNERS)
-                or np.any(p["object"] >= self.n_objects) or np.any(p["n"] == 0)):
+                or np.any(p["object"] >= self.n_objects) or np.any(p["n"] == 0)
+                or np.any((p["shape"] == POINT) & (p["n"] != 1)) or np.any((p["shape"] == LINE) & (p["n"] < 2))):
             raise IndexError_("the object index has a broken part")
         if self.vertices.size and int(self.vertices.max()) > CELL_UNITS:
             raise IndexError_("the object index has a vertex outside its cell")
@@ -302,7 +303,7 @@ def _read_meta(folder):
     parts_at = HEADER_BYTES + n_cells * CELL_BYTES
     expect = {"header": HEADER_BYTES, "cell_table": HEADER_BYTES, "parts": parts_at,
               "vertices": parts_at + counts["parts"] * PART_BYTES}
-    if any(lay.get(k) != v for k, v in expect.items()) or not isinstance(lay, dict):
+    if not isinstance(lay, dict) or any(lay.get(k) != v for k, v in expect.items()):
         raise IndexError_(f"{path} has a wrong byte layout")
     m["_size"] = expect["vertices"] + counts["vertices"] * VERTEX_BYTES
     return m

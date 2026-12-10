@@ -136,3 +136,27 @@ def test_the_reader_never_unpickles(tmp_path):
     text = open(src, encoding="utf-8").read()
     for word in ("pickle", "eval(", "exec(", "allow_pickle=True"):
         assert word not in text
+
+
+def test_a_layout_that_is_not_a_table_gives_a_readable_error(tmp_path):
+    _write(tmp_path, _parts())
+    j = tmp_path / "index.json"
+    d = json.loads(j.read_text(encoding="utf-8"))
+    d["layout"] = []
+    j.write_text(json.dumps(d), encoding="utf-8")
+    with pytest.raises(IndexError_):
+        read_index(tmp_path)
+
+
+@pytest.mark.parametrize("n", [2, 1])
+def test_a_part_whose_vertex_count_does_not_fit_its_shape_is_refused(tmp_path, n):
+    """The first part is a point (must have 1 vertex), the second a line of 3 (must have 2 or more)."""
+    _write(tmp_path, _parts())
+    b = tmp_path / "objects.bin"
+    off = json.loads((tmp_path / "index.json").read_text(encoding="utf-8"))["layout"]["parts"]
+    data = bytearray(b.read_bytes())
+    k = off + 6 if n == 2 else off + 12 + 6                # u16 vertex count of part 0 or part 1
+    data[k:k + 2] = n.to_bytes(2, "little")
+    b.write_bytes(data)
+    with pytest.raises(IndexError_):
+        read_index(tmp_path)

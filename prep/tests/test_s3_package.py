@@ -225,3 +225,85 @@ def test_the_check_image_draws_the_objects_over_the_tiles(pkg):
         objects_image(pkg, 5, 5, 2, 2)
     with pytest.raises(ImageError):
         objects_image(pkg, 0, 0, 2, 2, scale=20)
+
+
+# --- security review findings (T1, T2, T9) --------------------------------------------------------------------------
+
+def test_a_tree_in_a_padded_block_is_at_its_true_position(pkg):
+    """T9: the tree at pixel (900, 900) lies in block (1, 1), whose window starts WINDOW_PAD px before its core."""
+    build_objects(pkg, block_tiles=1)
+    idx = read_index(pkg / "objects")
+    x, y = tile_origin(COL0, ROW0)
+    x, y = x + 900.5 * MPP, y - 900.5 * MPP
+    assert idx.grid.cell_of(x, y) == (1, 1)
+    trees = [p for p in idx.cell(1, 1) if idx.types[p.type] == "Trægruppe"]
+    assert len(trees) == 1 and np.allclose(trees[0].xy, [[x, y]], atol=1.0)
+
+
+def _one_work_file(pkg):
+    build_objects(pkg, block_tiles=1, stop=iter([False, True]).__next__)
+    (wf,) = list((pkg / "objects" / "work").glob("block_*.npz"))
+    with np.load(wf, allow_pickle=False) as z:
+        return wf, {k: z[k] for k in z.files}
+
+
+@pytest.mark.parametrize("change", ["label_too_big", "label_zero", "huge_label_count", "edge_too_big", "bad_key",
+                                    "cell_outside", "params"])
+def test_a_work_file_with_bad_values_is_made_again(pkg, change):
+    wf, d = _one_work_file(pkg)
+    if change == "label_too_big":
+        d["p_label"] = d["p_label"] + 10 ** 6
+    elif change == "label_zero":
+        d["p_label"] = d["p_label"] * 0
+    elif change == "huge_label_count":
+        d["meta"] = d["meta"].copy()
+        d["meta"][1] = 10 ** 12
+    elif change == "edge_too_big":
+        k = next(k for k in d if k.endswith("_in_top"))
+        d[k] = d[k] + 10 ** 6
+    elif change == "bad_key":
+        d["eab_in_top"] = np.zeros(3, np.int32)
+    elif change == "cell_outside":
+        d["p_cell"] = d["p_cell"] + 5
+    else:
+        d["params"] = d["params"] ^ 1
+    with open(wf, "wb") as f:
+        np.savez_compressed(f, **d)
+    calls = []
+    real = objects.find_in_window
+    s = build_objects(pkg, block_tiles=1, finder=lambda *a, **k: calls.append(1) or real(*a, **k))
+    assert s.complete and len(calls) == 4                     # the bad block was made again
+
+
+def test_leftover_temp_files_of_a_killed_run_are_removed(pkg):
+    (pkg / "objects" / "work").mkdir(parents=True)
+    left = [pkg / "objects" / ".objects.parts.abc.tmp", pkg / "objects" / ".objects.bin.x1.tmp",
+            pkg / "objects" / "work" / ".block_0_0.npz.zz.tmp"]
+    for p in left:
+        p.write_bytes(b"x")
+    keep = pkg / "objects" / "notes.txt"
+    keep.write_text("mine", encoding="utf-8")
+    build_objects(pkg, block_tiles=1)
+    assert not any(p.exists() for p in left)
+    assert keep.exists()                                     # only our own temp names are touched
+
+
+@pytest.mark.parametrize("field,value", [("levels", 5), ("objects", "x"), ("objects", {"seconds": "abc"})])
+def test_bad_manifest_fields_give_a_readable_error_or_are_ignored(pkg, field, value):
+    m = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+    m[field] = value
+    (pkg / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    if field == "levels":
+        with pytest.raises(ObjectsError):
+            build_objects(pkg, block_tiles=1)
+    else:
+        assert build_objects(pkg, block_tiles=1).complete
+
+
+def test_an_oversized_tile_file_is_refused(pkg):
+    from orens.fetch.tiles import TILE_FILE_MAX_BYTES
+    tile = pkg / "tiles" / f"kort25_L0_{COL0}_{ROW0}.png"
+    with open(tile, "ab") as f:
+        f.write(b"\0" * (TILE_FILE_MAX_BYTES + 1))
+    with pytest.raises(ObjectsError, match="larger"):
+        build_objects(pkg, block_tiles=1)
