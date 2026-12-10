@@ -18,3 +18,6 @@
 - 2026-12-10: S1 plan approved (`specs/02-stories.md`): the prep app lists a race area's tiles itself on O-Rens's
   grid (`tiles_for` stops at 120 tiles), fetches through `orens.fetch.fetch_tile` into a `TileCache` folder that
   never removes tiles, coarse levels first, and reuses O-Rens's key helper `orens.keystore.current_key()`.
+- 2026-12-10: S2 plan approved (`specs/02-stories.md`) with one change: nearby junctions are not joined (no 30 m
+  merge); every point where 3 or more roads meet is its own intersection. Roads come from O-Rens's `fetch_vector`
+  in blocks of at most 25 km; prep/ORENS_COMMIT moves to O-Rens master 0f9aee8.

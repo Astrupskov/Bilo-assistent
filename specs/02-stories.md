@@ -4,7 +4,7 @@
 |---|---|---|---|
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | built, waiting for review and a trial run |
-| S2 | Road intersections from GeoDanmark | prep | plan waiting for approval |
+| S2 | Road intersections from GeoDanmark | prep | in progress |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
@@ -181,7 +181,7 @@ time and the `out/` check image; then the full 100 x 100 km run when it suits yo
 - Fetch GeoDanmark `Vejmidte` for the area (Datafordeler WFS, same key), build the road graph, write every node with
   3 or more roads as an intersection to the package. Compare with Kort25 on a known area.
 
-### S2 plan (waiting for the product owner's approval)
+### S2 plan (approved by the product owner 2026-12-10, with no merging of nearby junctions)
 Read in O-Rens (master 0f9aee8): `orens.fetch.vector` (`fetch_vector`, S37a/S58b), `orens.vector_store`,
 `orens.core.crossings`, `orens.core.vector_map` (road classes, `DZ_MIN`), `orens.limits.check_race_area`.
 
@@ -205,11 +205,9 @@ Read in O-Rens (master 0f9aee8): `orens.fetch.vector` (`fetch_vector`, S37a/S58b
    that ends there, 2 for each line that passes through it as an inner vertex (a T-junction not split in the data).
    Points closer than 0.1 m are one point. Line ends at the same point whose heights differ by 2 m or more
    (O-Rens's `DZ_MIN`; GeoDanmark sometimes shares a vertex between a bridge and the road below) are not joined.
-3. A point with **3 or more roads** is a junction point.
-4. Junction points joined by a road piece shorter than **30 m** are one intersection: a roundabout, a dual carriageway
-   or two side roads almost opposite each other give one intersection, not 2-5. ASSUMPTION - confirm (30 m; the
-   expected accuracy is 10-20 m anyway). Its position is the mean of its points; its number of arms is the number of
-   road pieces leaving the group. A group with fewer than 3 arms is dropped.
+3. A point with **3 or more roads** is an intersection; its number of arms is that count.
+4. **Nearby junctions are not joined** (product owner, 2026-12-10): a roundabout or a dual carriageway gives one
+   intersection per junction point, and two side roads a few metres apart give two.
 5. Only intersections inside the race area are written.
 
 **Race package** (S3 does the same with `objects/` and an `"objects"` key; agreed with the S3 session)
@@ -217,7 +215,7 @@ Read in O-Rens (master 0f9aee8): `orens.fetch.vector` (`fetch_vector`, S37a/S58b
 <package>/intersections/intersections.json
 <package>/intersections/roads/vejmidte_<col>_<row>.sqlite     (fetched roads per block, for resume and re-runs)
 ```
-`intersections.json`: `format` (1), `crs`, `area`, `count`, `rules` (classes kept, 2 m, 30 m), `points`: a list of
+`intersections.json`: `format` (1), `crs`, `area`, `count`, `rules` (classes kept, 2 m), `points`: a list of
 `[east, north, arms]` (metres, 0.1 m), sorted north to south. About 50,000-150,000 points for 100 x 100 km, a few MB.
 ASSUMPTION - confirm: JSON is enough for S5 (the iPad builds its own grid index when it loads it).
 `manifest.json` gets one key `"intersections"`: file, count, roads per class, fetch time, source; written through a
@@ -252,7 +250,7 @@ level-0 tiles around a point and draws the intersections (red circles, number of
 **Tests first** (no network; hand-built roads in metres, T9)
 1. Graph: a plain crossing gives one point with 4 arms at the right spot; a split T gives 3; an unsplit T (inner
    vertex) gives 3; a bend and a dead end give none; a bridge sharing a vertex 6 m above gives none; a roundabout of
-   4 arcs with 4 roads gives one intersection with 4 arms near its centre; two T's 15 m apart give one, 80 m apart two.
+   4 arcs with 4 roads gives 4 intersections of 3 arms; two T's 15 m apart give two.
 2. Filters: paths and roads under construction are left out; a road fetched in two blocks counts once.
 3. Edges: a crossing just outside the area is not written; one just inside, whose roads leave the area, is.
 4. Blocks: 100 x 100 km gives 16 blocks of at most 25 km that cover the area and its margin; each passes
@@ -267,7 +265,8 @@ level-0 tiles around a point and draws the intersections (red circles, number of
 **Risks**
 - GeoDanmark's splitting at junctions is what the graph relies on; the unsplit-T rule covers the common exception.
   The check image on a known area is the real test.
-- The 30 m merge can join two real junctions in towns, or leave a big roundabout as two. It is one number to tune in S6.
+- Without merging, a roundabout or a dual-carriageway crossing gives several intersections a few metres apart; S5/S6
+  decide whether the iPad should show them as one.
 - Fetch size and time for 100 x 100 km are unknown (O-Rens measured 165 s for all 24 layers of 10 x 10 km; roads
   alone are a fraction). The first real run on S1's 10 x 10 km trial package measures it.
 - I cannot reach Datafordeler: tested with a fake WFS; the real run is yours.
