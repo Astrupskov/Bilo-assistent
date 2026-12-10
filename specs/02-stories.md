@@ -5,7 +5,7 @@
 | S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | built, waiting for review and a trial run |
 | S2 | Road intersections from GeoDanmark | prep | not started |
-| S3 | Map objects from the Kort25 colour groups | prep | plan waiting for approval |
+| S3 | Map objects from the Kort25 colour groups | prep | built, waiting for review and a trial run |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
@@ -185,7 +185,7 @@ time and the `out/` check image; then the full 100 x 100 km run when it suits yo
 - Classify each tile with O-Rens's colour groups; turn each group into objects: points, lines, area corners.
 - Write a compact spatial index to the package. Check images in `out/` for a known area.
 
-### S3 plan (proposed 2026-12-10, waiting for the product owner's approval)
+### S3 plan (approved by the product owner 2026-12-10)
 Read in O-Rens at master `0f9aee8` (what you have locally; S2 moves `prep/ORENS_COMMIT` to the same commit, which S3
 needs too): `src/orens/core/groups.py` (the Kort25 group table), `remove_color.py` (`group_parts`: exact colours plus
 CIELAB ΔE76 within 20, anchored to exact pixels), `shape_groups.py` (`split_shapes`: Trees and Spot heights found by
@@ -289,6 +289,25 @@ OpenCV are already in `requirements.txt`).
 - Run time is measured here on 4 cores; your PC may be faster or slower. Parallel blocks would cut it, but are not
   planned (parking lot) unless the trial run is too slow.
 - I cannot see a real 100 x 100 km package: everything is tested on synthetic tiles and the O-Rens crops.
+
+**Status (2026-12-10): built, waiting for review and a trial run.**
+- Built as planned: `objects.py`, `objindex.py`, `objimage.py`, the `objects` command, `tools/s3_check_image.py`.
+  Changes from the plan, found on the crops: dashed lines (Sti, Grænse) are joined with a 9 px closing (Havdrup's
+  paths have gaps up to 8 px; 5 px left 72 pieces, 9 px leaves about 40 of which one is the town's path network);
+  a spring (Kilde) is a part of the water mask at least 7 px across (streams are up to 5-6 px; the first rule found
+  dots along every wide stream); fill areas bridge thin lines drawn over them (7 px, never across white) and fill
+  holes that are mostly not white (buildings, text), so built-up grey no longer gets a corner at every house.
+- Tests: `test_s3_objindex.py`, `test_s3_find.py`, `test_s3_package.py`, `test_s3_cli.py` (quick), `test_s3_slow.py`
+  (slow). Full quick suite: 290 passed, 2 skipped. Slow: `test_s3_slow.py` only (changed area).
+- Measured: 5.9 s per 4 x 4 block of real town map on 4 cores: **about 2.6 hours and 255 MB for 100 x 100 km if it
+  were all town** (rural areas have fewer objects, so less).
+- Check images: `python tools\s3_check_image.py --crop havdrup_native_600` (and `ejby_native_600`) write
+  `out\s3_crop_<name>_0_0_all.png`. On Havdrup: 21 tree groups, 3 spot heights, 15 hedges, 10 streams, 40 paths,
+  39 contour pieces, 9 boundary pieces, 122 buildings, 17 built-up areas, 7 woods, 1 wetland.
+- `security-reviewer` (T1, T2, T3, T6, T7, T8, T9): no high findings. Fixed with tests: work files checked value by
+  value and tied to the thresholds and O-Rens commit; bad manifest/index fields give readable errors; tile byte cap;
+  leftover temp files removed; the index reader checks vertex counts per shape; a padded block's position is tested.
+  Not fixed (older than S3): `prep/requirements.txt` is not pinned, so pip-audit is not reproducible (parking lot).
 
 **Your part after the code**: run `objects` on the 10 x 10 km trial package from S1 (a minute or two), send me the
 printed counts, size and time, and look at the check image in `out/`.

@@ -18,3 +18,7 @@
 - 2026-12-10: S1 plan approved (`specs/02-stories.md`): the prep app lists a race area's tiles itself on O-Rens's
   grid (`tiles_for` stops at 120 tiles), fetches through `orens.fetch.fetch_tile` into a `TileCache` folder that
   never removes tiles, coarse levels first, and reuses O-Rens's key helper `orens.keystore.current_key()`.
+- 2026-12-10: S3 plan approved (`specs/02-stories.md`): all object types from the Kort25 colour groups (O-Rens's Trees
+  and Spot heights by shape, Building fill with grey buildings), found in blocks of 4 x 4 level-0 tiles; points,
+  simplified lines and area corners (turn over 30°) in a fixed binary index with one 640 m cell per level-0 tile and
+  one object number across block edges; built on O-Rens `0f9aee8`, like S2.
