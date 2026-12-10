@@ -212,3 +212,16 @@ def test_the_havdrup_crop_as_a_package(tmp_path):
     assert s.per_type["Bygning"] >= 100
     idx = read_index(folder / "objects")
     assert all(p.shape == CORNERS for p in idx.all_parts() if idx.types[p.type] == "Bygning")
+
+
+def test_the_check_image_draws_the_objects_over_the_tiles(pkg):
+    from bilo_observator.objimage import PALETTE, ImageError, objects_image
+    build_objects(pkg, block_tiles=1)
+    img = objects_image(pkg, 0, 0, 2, 2, scale=1)
+    assert img.shape[1] == 1024 and img.shape[0] > 1024 and img.dtype == np.uint8
+    tree = PALETTE[objects.TYPE_NAMES.index("Trægruppe")]
+    assert np.any(np.all(img[:1024, :1024] == tree, axis=2))
+    with pytest.raises(ImageError):
+        objects_image(pkg, 5, 5, 2, 2)
+    with pytest.raises(ImageError):
+        objects_image(pkg, 0, 0, 2, 2, scale=20)
