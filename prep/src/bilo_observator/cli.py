@@ -26,7 +26,7 @@ _stop = {"asked": False}
 
 
 def _stop_requested():
-    """True after Ctrl+C: the fetch stops after the current tile."""
+    """True after Ctrl+C: the fetch stops after the current tile, the objects after the current block."""
     return _stop["asked"]
 
 
@@ -113,6 +113,43 @@ def _fetch(args):
     return 0
 
 
+def _print_objects_progress(p):
+    left = (p.total - p.done) * p.seconds / p.done if p.done else None
+    print(f"{p.done:,}/{p.total:,} blocks, about {_duration(left) if left is not None else '?'} left", flush=True)
+
+
+def _objects(args):
+    try:
+        orens_link.ensure_importable()
+    except ImportError as e:
+        print(f"Error: O-Rens: not usable ({e})")
+        return 2
+    from . import objects, objindex
+    _stop["asked"] = False
+    old_handler = signal.signal(signal.SIGINT, _on_ctrl_c)
+    try:
+        s = objects.build_objects(args.package, progress=_print_objects_progress, stop=lambda: _stop_requested())
+    except (objects.ObjectsError, objindex.IndexError_) as e:
+        print(f"Error: {e}")
+        return 2
+    except OSError as e:
+        print(f"Stopped: could not write the objects ({e.strerror or e}).\n"
+              "Finished blocks are kept; run the same command again to continue.")
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. Finished blocks are kept; run the same command again to continue.")
+        return 3
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+    if not s.complete:
+        print(f"Stopped after {s.done:,} of {s.blocks:,} blocks. Run the same command again to continue.")
+        return 3
+    print(f"Done: {s.objects:,} objects, {s.bytes / 1e6:,.1f} MB. Time: {_duration(s.seconds)}")
+    for name, n in s.per_type.items():
+        print(f"  {name}: {n:,}")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="bilo_observator", description="Bilo-observatør prep app (race packages).")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -129,6 +166,12 @@ def build_parser():
     f.add_argument("--levels", default="0-5", help="Kort25 levels, e.g. 0-5 (default) or 3-5")
     f.add_argument("--out", required=True, help="the race package folder (new, or one to continue)")
     f.set_defaults(func=_fetch)
+    o = sub.add_parser("objects", help="find the map objects of a fetched race package (offline)",
+                       description="Find the map objects (trees, hedges, streams, paths, contours, buildings, area "
+                                   "corners, ...) in a complete race package's level-0 tiles and add them to the "
+                                   "package. Works offline. Stop with Ctrl+C; the same command continues later.")
+    o.add_argument("--package", required=True, help="the race package folder (fetched completely)")
+    o.set_defaults(func=_objects)
     return p
 
 
