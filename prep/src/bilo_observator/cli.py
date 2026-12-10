@@ -113,6 +113,64 @@ def _fetch(args):
     return 0
 
 
+def _intersections(args):
+    try:
+        orens_link.ensure_importable()
+    except ImportError as e:
+        print(f"Error: O-Rens: not usable ({e})")
+        return 2
+    from orens.fetch import FetchError, FetchStopped
+
+    from . import intersections, package, roads, tilegrid
+    try:
+        area = tilegrid.checked_area(package.read_manifest(args.package).get("area"))
+        missing = roads.missing_blocks(args.package, area)
+    except (tilegrid.AreaError, package.PackageError) as e:
+        print(f"Error: {e}")
+        return 2
+    key = None
+    if missing:
+        key = _api_key()
+        if not key:
+            print("Error: no Datafordeler API key found, and the roads must be fetched. Save it in Bilo-Kort (the "
+                  "same key is used), or set your key variable for this command as you do for O-Rens.")
+            return 2
+    print(f"Roads: {len(missing)} of {len(roads.blocks(area))} blocks to fetch", flush=True)
+    _stop["asked"] = False
+    old_handler = signal.signal(signal.SIGINT, _on_ctrl_c)
+    try:
+        f = roads.fetch_roads(args.package, area, key, stop=lambda: _stop_requested(),
+                              progress=lambda done, total: print(f"{done}/{total} blocks", flush=True))
+    except (FetchStopped, KeyboardInterrupt):
+        print("Stopped. The finished blocks are kept; run the same command again to continue.")
+        return 3
+    except FetchError as e:
+        print(f"Fetch stopped: {e}\nThe finished blocks are kept; run the same command again to continue.")
+        return 1
+    except OSError as e:
+        print(f"Fetch stopped: could not write the roads ({e.strerror or e}).\n"
+              "The finished blocks are kept; run the same command again to continue.")
+        return 1
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+    try:
+        all_roads = roads.read_roads(args.package, area)
+        points = intersections.find(all_roads, area)
+        per_class = intersections.class_counts(all_roads)
+        path = intersections.write_intersections(args.package, area, points, per_class, fetch_seconds=f.seconds)
+    except (roads.RoadsError, package.PackageError) as e:
+        print(f"Error: {e}")
+        return 2
+    except OSError as e:
+        print(f"Error: could not write the intersections ({e.strerror or e})")
+        return 1
+    for cls, n in per_class.items():
+        print(f"  {cls}: {n:,}")
+    print(f"Done: {len(points):,} intersections from {len(all_roads):,} road lines "
+          f"({f.fetched} blocks fetched now). Time: {_duration(f.seconds)}\nFile: {path}")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="bilo_observator", description="Bilo-observatør prep app (race packages).")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -129,6 +187,13 @@ def build_parser():
     f.add_argument("--levels", default="0-5", help="Kort25 levels, e.g. 0-5 (default) or 3-5")
     f.add_argument("--out", required=True, help="the race package folder (new, or one to continue)")
     f.set_defaults(func=_fetch)
+    i = sub.add_parser("intersections", help="find the road intersections of a race package (GeoDanmark roads)",
+                       description="Fetch the GeoDanmark road centre lines of a race package's area (the roads not "
+                                   "fetched yet) and write every point where 3 or more roads meet into the package. "
+                                   "Stop with Ctrl+C; the same command continues later. Works offline once every "
+                                   "road block is fetched.")
+    i.add_argument("--package", required=True, help="the race package folder (made by `fetch`)")
+    i.set_defaults(func=_intersections)
     return p
 
 
