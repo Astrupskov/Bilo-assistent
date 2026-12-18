@@ -35,3 +35,4 @@
   in Denmark. The map can be zoomed out to level 5 even for a small area.
 - 2026-12-18 (S4, agent): Node 22 with Playwright 1.63 is used only by the agent's local check
   (`tools/s4_browser_check.js`); it is not part of the app or the prep app.
+- 2026-12-18: S4 accepted by the product owner after a look at the new app on the iPad; PR 2 merged into `master`.
