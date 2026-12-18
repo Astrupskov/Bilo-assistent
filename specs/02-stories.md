@@ -7,7 +7,7 @@
 | S2 | Road intersections from GeoDanmark | prep | merged 2026-12-18, waiting for a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
 | S4 | Import the package, offline map, GPS position | ipad | built, waiting for review and the iPad checklist |
-| S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
+| S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | built, waiting for review and a drive |
 | S6 | Test drive and adjustments | both | not started |
 
 Scaffolding (repository, specs, empty prep CLI, iPad app shell): done 2026-11-20.
@@ -576,6 +576,149 @@ want tracks.
 ## S5 – iPad: measurements
 - Driving direction from the GPS track; metres since the last intersection or turn; the 3 nearest objects with
   angle (relative to the driving direction) and distance.
+
+### S5 plan (approved by the product owner 2026-12-18, with map turning)
+Read: the S5 story and overview (measurements 1 and 2), S0 GPS results, the S2 `intersections.json` format, the S3
+`objects.bin` / `index.json` format (`objindex.py`), the S4 app (`app.js`, `map.js`, `pkglib.js`,
+`package-worker.js`), threat model T4/T9, and the parking lot (per-part checksums "needed before S5", map turning).
+
+**What the screen shows** (Danish, plain words; a panel on the map, right side in landscape, bottom in portrait)
+```
+Fra kryds          230 m          (or "Fra sving"; whichever came last)
+Bygning            H 40°  ·  85 m
+Skov               V 12°  · 140 m
+Højdekurve         H 175° · 160 m
+```
+- Angles: left/right of straight ahead, 0-180°, "H" (højre) or "V" (venstre), as in the overview. 0° is "Ligeud",
+  180° is "Bagud". Distances rounded to 5 m (GPS is ±3-6 m, S0). ASSUMPTION - confirm.
+- The 3 objects are also marked on the map (a small ring and a thin line from the car), and the last intersection
+  or turn as a small cross, so one can see what the numbers point at. ASSUMPTION - confirm.
+- T9: when the GPS reading is unsure (older than 5 s or worse than 30 m, as S0/S4), every number turns grey with
+  "Usikker position". Before the car has driven fast enough to know its direction: "Kør for at finde retningen"
+  instead of angles (distances still shown).
+
+**1. Driving direction**
+- The GPS course (S0: median error 0.7° above 36 km/h, 2° at 18-36 km/h), used only above **10 km/h**; below that
+  the last good direction is kept (S0's suggestion). ASSUMPTION - confirm.
+- **North correction:** the GPS course is measured from true north, but the map grid (UTM 32N) has its own north.
+  In Denmark they differ by -1° (west Jutland) to +5° (Bornholm), about +2.5° on Sjælland. The app turns the course
+  into grid direction with proj4 before comparing it with directions on the map. Tested with hand-computed values.
+
+**2. Metres since the last intersection or turn**
+- Distance driven = sum of steps between sure GPS readings, counted only while GPS speed is above 2 km/h (so a
+  parked car does not collect GPS jitter). A gap of more than 5 s (e.g. screen locked) makes the counter grey
+  ("usikker") until the next intersection or turn.
+- **Intersection passed:** the car comes within **20 m** of an S2 intersection point; the counter starts at the
+  reading closest to it. A roundabout gives several points a few metres apart, so the counter simply starts again at
+  each (S2 note in the parking lot); the number after leaving it is from the last exit. ASSUMPTION - confirm.
+- **Turn:** the track's direction (from positions 20 m apart along the track, so it also works at low speed) changes
+  by more than **30° within 50 m** of driving (overview's numbers). The counter starts at the middle of the turn.
+  One bend counts once. ASSUMPTION - confirm.
+- One number, labelled "Fra kryds" or "Fra sving" for whichever came last. (Both numbers at once, or a manual reset
+  button, would be small extras; say if you want them.)
+
+**3. The 3 nearest map objects**
+- Read from `objects.bin` straight out of the stored package (as tiles are): the header and cell table once, then
+  only the cells around the car (640 m cells; a small cache of about 50 cells). Searching ring by ring until the
+  third object is certain; nothing further than 2 km. Every value is checked as S3's Python reader does (T1).
+- Distance per S3's shapes: point = its centre; line = nearest point on the line; area = nearest corner
+  (decision 2026-11-20). An object cut into several parts (cell edges) counts once, at its nearest part, so the
+  3 rows are 3 different things. All types, any direction (decision 2026-11-20).
+- Updated at each GPS reading (1 per second, S0); cost is a few cells per second.
+
+**4. Checksums (parking lot from the S4 security review: "needed before S5 uses objects")**
+- `pack` adds one last part to the `.bilo` file, `checksums.json`: a SHA-256 for every 8 MB piece of the file before
+  it. The iPad already copies in 8 MB steps, so it checks each piece while copying with the iPad's built-in
+  SHA-256 (no own crypto). A wrong piece refuses the package with "Filen er ikke hel. Kopiér den til iPad'en igen"
+  and keeps the old one. This covers tiles, objects and intersections in one go.
+- A `.bilo` from S4 without checksums is refused (make it again with `pack`). ASSUMPTION - confirm.
+
+**5. Map turning (question 1)**: S4's map is north up; the parking lot has "S5: turn the map with the driving
+direction". I suggest a button "Kør op / Nord op" (default "Kør op"), so the map turns like the angles. It is cheap
+with OpenLayers. Without it the map stays north up and the panel works the same.
+
+**Files**
+| File | Change |
+|---|---|
+| `ipad/measure.js` (new) | Pure functions, no browser access: driving direction and north correction, distance driven, intersection passing, turn finding, nearest point on a line, nearest objects, angle and text format. |
+| `ipad/objreader.js` (new) | Reads `objects.bin` / `index.json` from byte slices with S3's checks (JavaScript copy of `objindex.py`'s reader). |
+| `ipad/pkglib.js`, `package-worker.js` | `checksums.json` allowed; pieces hashed and checked while copying; intersections loaded into a grid. |
+| `ipad/map.js` | Markers for the 3 objects and the last intersection/turn; map turning. |
+| `ipad/app.js`, `index.html`, `style.css` | The measurement panel; GPS readings passed to `measure.js`. |
+| `ipad/sw.js` | New files in the offline cache, cache version bumped. |
+| `ipad/tests.html`, `tests.js` | Tests for `measure.js` and `objreader.js`, written first. |
+| `prep/src/bilo_observator/pack.py` + `prep/tests/test_s4_pack.py` | `checksums.json` written last; tests. |
+| `prep/tests/test_s5_objects_js.py` (new) | Writes a small `objects.bin` with S3's Python writer into a test file the browser tests read, so the JS reader is checked against the real format. |
+| `tools/s4_demo_package.py` | Demo package also gets a few intersections and objects (written with S2's/S3's own writers). |
+| `tools/s5_browser_check.js` (new) | Drives a fake GPS track through the demo package and checks the numbers on screen. |
+| `specs/02-stories.md`, `decisions.md`, `parking-lot.md` | Status, decisions. |
+
+**Tests first** (hand-computed cases in EPSG:25832, T9)
+1. Direction: course used above 10 km/h, kept below; north correction at three places (Esbjerg, Havdrup, Rønne)
+   against values worked out by hand to 0.1°.
+2. Angles: object straight ahead, 90° right, 90° left, behind, and across north (course 350°, object at 10°) give
+   "Ligeud", "H 90°", "V 90°", "Bagud", "H 20°".
+3. Distances: nearest point on a line (inside a segment and at an end), nearest corner, a point; an object in two
+   cells counts once; the right 3 of 10 objects; the ring search finds an object in a neighbour cell that is nearer
+   than one in the car's own cell.
+4. Counter: straight 300 m road with an intersection at 100 m gives 200 m; a 90° turn gives a reset at the corner
+   (±10 m); a gentle 20° bend gives none; a roundabout gives a reset; standing still with GPS jitter adds nothing;
+   a 6 s gap greys it.
+5. Objects reader: the file written by S3's Python writer reads back the same parts; cut-off, wrong magic,
+   counts past the end and vertices out of the cell give a readable error.
+6. Checksums: `pack` writes them (pytest); the iPad accepts a good file and refuses one with a changed byte in a
+   tile and in `objects.bin` (browser run), keeping the old package.
+7. Browser run (Playwright, like S4): a fake drive through the demo package; the panel shows the expected numbers at
+   set points; markers on the map; unsure GPS greys everything; the map turns with the car. Screenshots.
+8. `pytest -q` full quick suite, the S4 browser check still passes; `security-reviewer` for T1, T4, T9 before the
+   merge (the threat model lists S5 under T4 and T9).
+
+**Checklist for you on the iPad** (the acceptance, together with S4's checklist)
+1. On the PC: `intersections`, `objects` and `pack` on the trial package (`pack` needs to run again for checksums).
+2. Import it on the iPad.
+3. Drive a known route of 10-15 minutes in the trial area with a few junctions, turns and a roundabout; record a
+   track ("Mere" → "Optag tur") at the same time.
+4. Report where the counter started at the wrong place or missed a junction, and whether the 3 objects and their
+   angles look right. Put the track in `out/` on the PC (never committed, T4) so I can replay it if numbers are off.
+
+**Risks**
+- The 20 m / 30° / 50 m / 10 km/h numbers are first guesses; S6 is where they get tuned on real drives.
+- A side road's intersection within 20 m on a parallel road could start the counter by mistake; the replayed track
+  will show how often.
+- "3 nearest" will often be contours and built-up corners (S3 note); removing types is S6 (decision 2026-11-20).
+- Hashing several GB while importing adds time on the iPad (estimated seconds to a minute; your import reports it).
+- I cannot drive: everything is tested with fake tracks; the real check is your drive.
+
+**Cost**
+- Tokens: medium. Two new pure-JS modules with about 30 browser tests, a small pack change, a demo-package extension,
+  one browser run with 6-8 screenshots. One session, plus one `security-reviewer` read.
+- Your time: plan review (15 min), diff review (30 min), PC re-run of `intersections`/`objects`/`pack` (10 min),
+  one drive (30 min).
+- Batching: do S4's iPad checklist and S5's drive in the same trip; report both in one message.
+
+**Status (2026-12-18): built, waiting for review and a drive.**
+- Built as planned: `checksums.json` in `pack` (`pack.py`), checked piece by piece while the iPad copies the file;
+  `ipad/measure.js` (direction with north correction, counter, nearest objects), `ipad/objreader.js`, the panel,
+  map marks (3 numbered objects with a line from the car, a cross at the last intersection or turn), map turning
+  with a "Nord op" / "Drej med bilen" button (remembered on the iPad), app version 0.3.0.
+- Changes from the plan: the JS object reader is checked against S3's Python reader in the browser run (the
+  demo's expected file), not by a pytest test file, because `ipad/` may only hold the app's own files;
+  `tools/s5_demo_package.py` is a new script next to S4's instead of a change to it; without a GPS course
+  (desktop browsers) the direction comes from the last 20 m of track; the import also decodes every object cell and
+  reads the intersections, so a package with unreadable parts is refused at import ("kan ikke læses").
+- Tests: `test_s5_checksums.py` (5) and the updated `test_s4_pack.py`, `test_ipad_publish.py`; `ipad/tests.html`
+  59 passed (`node tools/ipad_tests.js`). Full quick suite: 392 passed, 2 skipped.
+- Browser run (`tools/s5_browser_check.js`, 27 checks passed, screenshots in `out/s5/`): a package without
+  checksums, a changed byte in a tile and in `objects.bin` refused; the app reads the same 9 object parts as S3's
+  Python reader; a drive through the demo package: 100 m "Fra kryds" after the crossing and 300 m "Fra sving" after
+  the turn, the 3 nearest objects with the angles and distances worked out in Python, the map turned to the
+  driving direction, 7 marks on the map; "Nord op"; an inaccurate reading greys the panel. The S4 browser check
+  still passes (its 22 MB package uses several checksum pieces).
+- `security-reviewer` (T1, T4, T5, T9; T6-T8 for the diff): one high finding, fixed with a test: a direction kept
+  from before a slow turn or a GPS gap is now shown grey with "Retningen er usikker". Fixed: a stale reading greys
+  the map marks and the note too; a note when the package has no intersections; every object cell is decoded at
+  import. Not fixed (parking lot): the panel near or outside the area edge, the message for a damaged manifest.
+- Not verified: real GPS course and speed on the iPad (Chromium gives none), real Kort25 data, real drives.
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.

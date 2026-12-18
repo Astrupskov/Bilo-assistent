@@ -196,7 +196,18 @@ function checkContent(scan, readAt, pkg) {
       const [binAt, binSize] = scan.files["objects-bin"];
       const meta = OBJREADER.checkMeta(JSON.parse(text("objects-index")), binSize);
       OBJREADER.checkHeader(readAt(binAt, OBJREADER.HEADER), meta);
-      OBJREADER.readCellTable(readAt(binAt + OBJREADER.HEADER, meta.cols * meta.rows * OBJREADER.CELL), meta);
+      const table = OBJREADER.readCellTable(readAt(binAt + OBJREADER.HEADER, meta.cols * meta.rows * OBJREADER.CELL),
+        meta);
+      // Every cell is decoded once, so a broken part is found now and not while driving (security review L5).
+      for (let k = 0; k < meta.cols * meta.rows; k++) {
+        const first = table[2 * k], count = table[2 * k + 1];
+        if (!count) continue;
+        const pb = readAt(binAt + meta.partsAt + first * OBJREADER.PART, count * OBJREADER.PART);
+        const [lo, hi] = OBJREADER.vertexRange(pb, meta);
+        if ((hi - lo) * OBJREADER.VERTEX > 16 * PKG.MIB) throw new Error("objects: cell too big");
+        const vb = readAt(binAt + meta.verticesAt + lo * OBJREADER.VERTEX, (hi - lo) * OBJREADER.VERTEX);
+        OBJREADER.decodeCell(meta, k % meta.cols, Math.floor(k / meta.cols), pb, vb, lo);
+      }
     }
   } catch (err) {
     throw new PKG.PackageError("BAD_CONTENT", err && err.message);

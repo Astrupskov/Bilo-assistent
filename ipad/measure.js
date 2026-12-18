@@ -235,6 +235,8 @@
       this.track = [];            // [{s, xy}] while moving
       this.last = null;           // last sure fix used: {t, xy}
       this.heading = null;
+      this.headingS = 0;          // s when the direction was last measured
+      this.headingGap = false;    // a gap of more than GAP_MS since then
       this.event = null;          // {s, xy, kind, sure}
       this.candidate = null;      // intersection being passed: {id, xy, d, s, at}
       this.passed = new Map();    // id -> xy of intersections already counted
@@ -340,7 +342,10 @@
       let moving = true;
       if (prev) {
         const dt = (fix.t - prev.t) / 1000;
-        if (fix.t - prev.t > C.GAP_MS) this.gapSinceEvent = true;
+        if (fix.t - prev.t > C.GAP_MS) {
+          this.gapSinceEvent = true;
+          this.headingGap = true;
+        }
         const step = dist(prev.xy, fix.xy);
         const speed = isNum(fix.speed) && fix.speed >= 0 ? fix.speed : step / dt;
         moving = speed * 3.6 >= C.MOVE_MIN_KMH;
@@ -355,11 +360,17 @@
       const speed = isNum(fix.speed) ? fix.speed : null;
       if (isNum(fix.course) && speed !== null && speed * 3.6 >= C.COURSE_MIN_KMH) {
         this.heading = wrap360(fix.course);
+        this.headingS = this.s;
+        this.headingGap = false;
       } else if (!isNum(fix.course) && moving) {
         // No GPS course (some devices): the direction of the last DIR_CHORD_M of track, if fast enough.
         const d = this.dirAt(this.s);
         const v = speed !== null ? speed : (prev ? dist(prev.xy, fix.xy) / ((fix.t - prev.t) / 1000) : 0);
-        if (d !== null && v * 3.6 >= C.COURSE_MIN_KMH) this.heading = d;
+        if (d !== null && v * 3.6 >= C.COURSE_MIN_KMH) {
+          this.heading = d;
+          this.headingS = this.s;
+          this.headingGap = false;
+        }
       }
       if (moving) {
         this.passIntersections(fix.xy);
@@ -368,11 +379,22 @@
       return this.state();
     }
 
+    // A kept direction (measured before the car slowed down) is no longer sure when a turn has been found since,
+    // the track now goes another way, or the GPS was away (S5 security review, T9).
+    headingSure() {
+      if (this.heading === null || this.headingGap) return false;
+      if (this.turnSeenAt !== null && this.turnSeenAt > this.headingS) return false;
+      if (this.event && this.event.kind === "sving" && this.event.s > this.headingS) return false;
+      const d = this.dirAt(this.s);
+      return d === null || Math.abs(wrap180(d - this.heading)) <= C.TURN_DEG;
+    }
+
     state() {
       const e = this.event;
       return {
         heading: this.heading,
         headingKnown: this.heading !== null,
+        headingSure: this.headingSure(),
         since: e ? this.s - e.s : null,
         sinceKind: e ? e.kind : null,
         sinceSure: e ? !this.gapSinceEvent : false,

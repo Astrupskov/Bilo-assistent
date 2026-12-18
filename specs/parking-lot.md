@@ -24,3 +24,11 @@
 - S4 security review: the package worker and the service worker get no CSP from GitHub Pages (only the page has
   one); they hold no network code (tested), but a header-based CSP is not possible on Pages.
 - S5: turn the map with the driving direction (S4 is north up).
+- S5 security review: grey the object rows when the car is outside, or within 2 km of the edge of, the package area
+  (nearer objects outside the area are not in the package).
+- S5 security review: a bit flip in the manifest, a tar header or `checksums.json` gives "make it again on the PC"
+  instead of "copy it again"; the package is still refused.
+- S5 security review: the demo package scripts remove and remake their own fixed folder under `packages/` (S4
+  pattern); the product owner may want them to refuse instead.
+- S5: in "Drej med bilen" mode the car could sit lower on the screen, so more of the road ahead is shown.
+- S5/S6: both counters at once (since intersection and since turn), or a manual reset button.

@@ -227,7 +227,8 @@ function refreshAge() {
   el.textContent = text;
   el.className = sure ? "gps-status" : "gps-status unsure";
   if (view && !sure) view.markUnsure();
-  if (measures) $("measure").classList.toggle("unsure", !sure);
+  // A reading that turns stale greys the numbers, the map marks and the note at once (security review L1).
+  if (measures && lastMeasure && lastMeasure.sure !== sure) showMeasures(lastMeasure.r, sure);
 }
 setInterval(refreshAge, 1000);
 
@@ -263,6 +264,7 @@ document.addEventListener("visibilitychange", () => {
 let measures = null;     // {tracker, objects (OBJREADER.ObjectReader or null), types, error}
 let measureBusy = false;
 let measurePending = null;
+let lastMeasure = null;  // {r, sure}: the last shown result, shown again when the reading turns stale
 let headingUp = localStorage.getItem("bilo-heading-up") !== "nej";
 
 function sliceText(file, part) {
@@ -352,6 +354,7 @@ function showMeasures(r, sure) {
   if (!m) return;
   const box = $("measure");
   box.classList.toggle("unsure", !sure);
+  lastMeasure = r ? { r, sure } : null;
   const rows = box.querySelectorAll("#objects li");
   const notes = [];
   if (!r) {
@@ -376,9 +379,12 @@ function showMeasures(r, sure) {
     const name = m.objects.meta.types[o.type] || "Kortting";
     const angle = st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : "–";
     setRow(li, name, angle, MEASURE.distText(o.d));
+    li.classList.toggle("angle-unsure", st.headingKnown && !st.headingSure);
   });
   if (!sure) notes.unshift("Usikker position");
   if (!st.headingKnown) notes.push("Kør for at finde retningen.");
+  else if (!st.headingSure) notes.push("Retningen er usikker: kør lidt hurtigere.");
+  if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
   if (m.error) notes.push("Løbspakkens kryds og kortting kan ikke læses.");
   else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
   else if (!found.length) notes.push("Ingen kortting inden for 2 km.");

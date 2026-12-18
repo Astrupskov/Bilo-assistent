@@ -655,6 +655,20 @@ test("driving direction: GPS course above 10 km/h, kept below it", () => {
   eq(t.state().heading, 180);
 });
 
+test("driving direction: a kept direction is unsure after a slow turn or a gap (security review H1)", () => {
+  const t = new (M().Tracker)(null);
+  run(t, drive([[0, 0], [0, 200]], 12));
+  eq(t.state().headingSure, true);
+  const st = run(t, drive([[0, 200], [120, 200]], 2, { t0: 2000000 }));        // 7 km/h right turn
+  eq(st.heading, 0);
+  eq(st.headingSure, false);
+  const back = run(t, drive([[120, 200], [400, 200]], 12, { t0: 3000000 }));   // faster again: measured anew
+  eq(back.heading, 90);
+  eq(back.headingSure, true);
+  run(t, drive([[600, 200], [700, 200]], 2, { t0: 3000000 + 60 * 1000 }));      // gap, then slow
+  eq(t.state().headingSure, false);
+});
+
 test("driving direction: no GPS course gives the track's direction", () => {
   const t = new (M().Tracker)(null);
   const st = run(t, drive([[0, 0], [100, 100]], 12, { noCourse: true }));
