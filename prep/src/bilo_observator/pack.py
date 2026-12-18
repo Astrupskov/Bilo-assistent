@@ -9,12 +9,16 @@ early:
     intersections/intersections.json      (S2, when the manifest has "intersections")
     objects/index.json, objects/objects.bin  (S3, when the manifest's "objects" entry is complete)
     tiles/kort25_L<level>_<col>_<row>.png  coarse levels first
+    checksums.json                         (S5) a SHA-256 for every 8 MiB piece of the file before this member
 Everything else in the folder (S2's road work folder, temp files, the user's own files) stays on the PC.
 
 Every member is a regular file with mode 0644, owner 0 and time 0, so the same package always gives the same bytes.
 The size is computed and checked before anything is written; the file is written through a temporary file next to
 it and replaces an older `.bilo` only on success.
 """
+import hashlib
+import io
+import json
 import re
 import tarfile
 import time
@@ -37,6 +41,12 @@ TILE_MAX_BYTES = tile_max_bytes(TILE_PX, TILE_PX)
 PART_MAX_BYTES = {"manifest.json": package.MANIFEST_MAX_BYTES, "intersections/intersections.json": 64 * 2 ** 20,
                   "objects/index.json": 2 ** 20, "objects/objects.bin": 500 * 2 ** 20}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+# S5: the iPad copies the file in 8 MiB steps and checks each step against these (S4 security review: a bit flip in
+# transfer would give wrong angles). 8 GiB / 8 MiB = 1,024 pieces, about 70 KB of JSON.
+CHECKSUMS = "checksums.json"
+PIECE_BYTES = 8 * 2 ** 20
+PART_MAX_BYTES[CHECKSUMS] = 2 ** 20
 
 TILE_NAME = re.compile(r"kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png")
 INTERSECTIONS = "intersections/intersections.json"
@@ -110,6 +120,24 @@ def _tar_size(sizes):
     return -(-body // RECORD) * RECORD
 
 
+def _checksums_json(covered, pieces):
+    doc = {"format": 1, "algorithm": "SHA-256", "piece_bytes": PIECE_BYTES, "covered_bytes": covered,
+           "pieces": pieces}
+    return json.dumps(doc, separators=(",", ":")).encode("ascii")
+
+
+def _checksums_size(covered):
+    return len(_checksums_json(covered, ["0" * 64] * -(-covered // PIECE_BYTES)))
+
+
+def _piece_hashes(path, covered):
+    out = []
+    with open(path, "rb") as f:
+        for at in range(0, covered, PIECE_BYTES):
+            out.append(hashlib.sha256(f.read(min(PIECE_BYTES, covered - at))).hexdigest())
+    return out
+
+
 def _write_member(tar, folder, name, size):
     info = tarfile.TarInfo(name)
     info.size, info.mode, info.mtime = size, 0o644, 0
@@ -149,7 +177,8 @@ def pack_package(folder, *, clock=time.monotonic):
         elif size > PART_MAX_BYTES[name]:
             raise PackError(f"{name} in {folder} has {size:,} bytes, more than the iPad app takes "
                             f"({PART_MAX_BYTES[name]:,})")
-    total = _tar_size(sizes)
+    covered = sum(BLOCK + -(-n // BLOCK) * BLOCK for n in sizes)
+    total = _tar_size(sizes + [_checksums_size(covered)])
     if total > MAX_BYTES:
         raise PackError(f"the packed file would be {total / 1e9:,.2f} GB, larger than {MAX_BYTES / 1e9:,.2f} GB "
                         "(the most the iPad app takes); choose a smaller area or fewer levels")
@@ -158,4 +187,13 @@ def pack_package(folder, *, clock=time.monotonic):
         with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
             for name, size in zip(names, sizes):
                 _write_member(tar, folder, name, size)
+            tar.fileobj.flush()
+            if tar.offset != covered:
+                raise PackError("the packed file did not get the expected layout")
+            body = _checksums_json(covered, _piece_hashes(tmp, covered))
+            info = tarfile.TarInfo(CHECKSUMS)
+            info.size, info.mode, info.mtime = len(body), 0o644, 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(body))
     return Summary(out, tiles, out.stat().st_size, clock() - start, skipped, left_out)

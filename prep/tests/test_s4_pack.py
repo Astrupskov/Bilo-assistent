@@ -45,11 +45,11 @@ def test_a_complete_package_gives_one_tar_with_the_same_bytes(pkg):
     assert s.path == pkg.parent / "trial.bilo"
     assert s.path.is_file() and s.bytes == s.path.stat().st_size
     names = _names(s.path)
-    assert names[0] == "manifest.json"
-    assert sorted(names[1:]) == sorted(f"tiles/kort25_L0_{c}_{r}.png" for c in (300, 301) for r in (300, 301))
+    assert names[0] == "manifest.json" and names[-1] == "checksums.json"     # checksums: S5
+    assert sorted(names[1:-1]) == sorted(f"tiles/kort25_L0_{c}_{r}.png" for c in (300, 301) for r in (300, 301))
     assert s.tiles == 4
     with tarfile.open(s.path) as t:
-        for name in names:
+        for name in names[:-1]:
             assert t.extractfile(name).read() == (pkg / name).read_bytes()
 
 
@@ -76,7 +76,7 @@ def test_coarse_levels_come_first(tmp_path):
     m["levels"], m["tiles"]["total"] = [0, 3], 2
     (folder / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
     names = _names(pack.pack_package(folder).path)
-    assert names == ["manifest.json", "tiles/kort25_L3_37_37.png", "tiles/kort25_L0_300_300.png"]
+    assert names == ["manifest.json", "tiles/kort25_L3_37_37.png", "tiles/kort25_L0_300_300.png", "checksums.json"]
 
 
 def test_objects_and_intersections_go_in_but_the_road_folder_stays(pkg):
@@ -102,7 +102,7 @@ def test_other_files_are_left_out(pkg):
     (pkg / "tiles" / "kort25_L0_300_300.png.tmp").write_bytes(b"x")
     (pkg / "tiles" / "other.png").write_bytes(b"x")
     s = pack.pack_package(pkg)
-    assert len(_names(s.path)) == 5
+    assert len(_names(s.path)) == 6         # manifest, 4 tiles, checksums
     assert s.skipped == 2           # the two in tiles/; notes.txt is simply not a package file
 
 
