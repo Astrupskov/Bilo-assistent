@@ -3,7 +3,7 @@
 // S4: the map screen. Imports a race package (.bilo) into the app's storage, shows the offline Kort25 map and the
 // car's GPS position, keeps the screen on, and keeps S0's track recorder in the "Mere" panel.
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
-// distance from the driving direction) and the map turning with the car.
+// distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
 const APP_VERSION = "0.3.0";
 
@@ -91,7 +91,6 @@ async function openPackage(c) {
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
   view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; });
-  view.setHeadingUp(headingUp);
   await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
 }
@@ -265,7 +264,6 @@ let measures = null;     // {tracker, objects (OBJREADER.ObjectReader or null), 
 let measureBusy = false;
 let measurePending = null;
 let lastMeasure = null;  // {r, sure}: the last shown result, shown again when the reading turns stale
-let headingUp = localStorage.getItem("bilo-heading-up") !== "nej";
 
 function sliceText(file, part) {
   return file.slice(part[0], part[0] + part[1]).text();
@@ -308,7 +306,6 @@ function measure(pos, xy, sure) {
   }
   const speed = typeof c.speed === "number" && Number.isFinite(c.speed) ? c.speed : null;
   const st = measures.tracker.update({ t: pos.timestamp, xy, speed, course, sure });
-  if (view) view.setHeading(st.heading);
   measurePending = { xy, sure, st };
   if (!measureBusy) nextLookup();
 }
@@ -391,17 +388,6 @@ function showMeasures(r, sure) {
   show("measure-note", notes.join(" "));
   if (view) view.showMeasures({ objects: found, event: st.event }, sure);
 }
-
-function showRotateButton() {
-  $("rotate").textContent = headingUp ? "Nord op" : "Drej med bilen";
-}
-showRotateButton();
-$("rotate").addEventListener("click", () => {
-  headingUp = !headingUp;
-  localStorage.setItem("bilo-heading-up", headingUp ? "ja" : "nej");
-  showRotateButton();
-  if (view) view.setHeadingUp(headingUp);
-});
 
 // ---------- Track recorder (from S0) ----------
 

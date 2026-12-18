@@ -3,8 +3,8 @@
 // S4: the offline Kort25 map (OpenLayers, vendored) with the car's GPS position.
 // Tiles are read straight out of the stored package file (one tar in OPFS) through the tile list made at import;
 // nothing is loaded from the network (T4).
-// S5: the 3 nearest map objects and the last intersection or turn are marked, and the map can turn with the car
-// ("kør op") or stay north up.
+// S5: the 3 nearest map objects and the last intersection or turn are marked. The map is always north up
+// (product owner, 2026-12-18).
 
 (function (root) {
   const DOT_SURE = "#1565c0";
@@ -12,7 +12,6 @@
   const EXTRA_ZOOM = 0.5;       // one step closer than level 0 (1.25 m/px shown at 0.625 m/px)
 
   const OBJ_COLOUR = "#c2185b";
-  const RAD = Math.PI / 180;
 
   let registered = false;
 
@@ -118,22 +117,15 @@
       layers: [new ol.layer.Tile({ source, preload: 1 }), marksLayer, position],
       view,
       // The north arrow shows only when the map is turned; it never turns the map back by itself (S5).
-      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }).extend([
-        new ol.control.Rotate({ autoHide: true, resetNorth() {}, tipLabel: "Nord" }),
-      ]),
-      // Turning is done by the car's direction, not by two fingers.
+      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }),
+      // North is always up: two fingers do not turn the map (product owner, 2026-12-18).
       interactions: ol.interaction.defaults.defaults({ altShiftDragRotate: false, pinchRotate: false }),
     });
 
     target.__map = map;      // read by tools/s4_browser_check.js only
     const follow = new PKG.Follow();
     let last = null;
-    let headingUp = true;
-    let heading = null;
 
-    function turn() {
-      view.setRotation(headingUp && heading !== null ? -heading * RAD : 0);
-    }
 
     function setFollowing() {
       if (onFollowChange) onFollowChange(follow.following);
@@ -192,17 +184,6 @@
         marks.addFeatures(features);
       },
       // Grid degrees, or null while the direction is not known.
-      setHeading(deg) {
-        heading = deg;
-        turn();
-      },
-      setHeadingUp(on) {
-        headingUp = Boolean(on);
-        turn();
-      },
-      isHeadingUp() {
-        return headingUp;
-      },
       markUnsure() {
         dot.setStyle(styles(false).dot);
         accuracy.setStyle(styles(false).circle);

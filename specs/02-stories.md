@@ -699,8 +699,8 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
 **Status (2026-12-18): built, waiting for review and a drive.**
 - Built as planned: `checksums.json` in `pack` (`pack.py`), checked piece by piece while the iPad copies the file;
   `ipad/measure.js` (direction with north correction, counter, nearest objects), `ipad/objreader.js`, the panel,
-  map marks (3 numbered objects with a line from the car, a cross at the last intersection or turn), map turning
-  with a "Nord op" / "Drej med bilen" button (remembered on the iPad), app version 0.3.0.
+  map marks (3 numbered objects with a line from the car, a cross at the last intersection or turn), app version
+  0.3.0. Map turning was built and then taken out again: the map is always north up (product owner, 2026-12-18).
 - Changes from the plan: the JS object reader is checked against S3's Python reader in the browser run (the
   demo's expected file), not by a pytest test file, because `ipad/` may only hold the app's own files;
   `tools/s5_demo_package.py` is a new script next to S4's instead of a change to it; without a GPS course
@@ -711,8 +711,8 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
 - Browser run (`tools/s5_browser_check.js`, 27 checks passed, screenshots in `out/s5/`): a package without
   checksums, a changed byte in a tile and in `objects.bin` refused; the app reads the same 9 object parts as S3's
   Python reader; a drive through the demo package: 100 m "Fra kryds" after the crossing and 300 m "Fra sving" after
-  the turn, the 3 nearest objects with the angles and distances worked out in Python, the map turned to the
-  driving direction, 7 marks on the map; "Nord op"; an inaccurate reading greys the panel. The S4 browser check
+  the turn, the 3 nearest objects with the angles and distances worked out in Python, the map stays north up,
+  7 marks on the map; an inaccurate reading greys the panel. The S4 browser check
   still passes (its 22 MB package uses several checksum pieces).
 - `security-reviewer` (T1, T4, T5, T9; T6-T8 for the diff): one high finding, fixed with a test: a direction kept
   from before a slow turn or a GPS gap is now shown grey with "Retningen er usikker". Fixed: a stale reading greys

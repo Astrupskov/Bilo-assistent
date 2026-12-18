@@ -176,8 +176,7 @@ function comparePanel(name, p, cp) {
         await page.waitForTimeout(600);
         const p = await panel(page);
         comparePanel(`checkpoint ${cpNext + 1}`, p, cp);
-        check(`checkpoint ${cpNext + 1}: the map turns with the car (heading ${cp.heading}°)`,
-          Math.abs(p.rotation + cp.heading * Math.PI / 180) < 0.02, String(p.rotation));
+        check(`checkpoint ${cpNext + 1}: the map stays north up`, p.rotation === 0, String(p.rotation));
         check(`checkpoint ${cpNext + 1}: 3 objects and the last ${cp.since_kind} marked on the map`, p.marks === 7,
           String(p.marks));
         await shot(page, `${cpNext + 2}-checkpoint-${cpNext + 1}.png`);
@@ -187,22 +186,12 @@ function comparePanel(name, p, cp) {
   }
   check("both checkpoints reached", cpNext === cps.length);
 
-  // North up, then turning again.
-  await page.click("#rotate");
-  await page.waitForTimeout(400);
-  let p = await panel(page);
-  check("'Nord op' turns the map north up", Math.abs(p.rotation) < 1e-9 &&
-    (await page.textContent("#rotate")) === "Drej med bilen", String(p.rotation));
-  await shot(page, "4-north-up.png");
-  await page.click("#rotate");
-  await page.waitForTimeout(400);
-  p = await panel(page);
-  check("'Drej med bilen' turns it with the car again", Math.abs(p.rotation + Math.PI / 2) < 0.02, String(p.rotation));
+  check("there is no button that turns the map", (await page.$("#rotate")) === null);
 
   // An inaccurate reading greys the numbers (T9).
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 45 }));
   await page.waitForTimeout(800);
-  p = await panel(page);
+  let p = await panel(page);
   check("an unsure position greys the measurements", p.unsure && p.note.includes("Usikker position"), p.note);
   await shot(page, "5-unsure.png");
 

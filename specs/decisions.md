@@ -41,3 +41,5 @@
   convergence, -1° to +5° in Denmark); a kept direction is shown grey after a slow turn or a GPS gap; distances are
   rounded to 5 m; the counter shows "Fra kryds" or "Fra sving", whichever came last; a turn within 25 m of a passed
   intersection counts as that intersection.
+- 2026-12-18: the map never turns; north is always up (product owner, after the S5 build). This replaces the map
+  turning in the approved S5 plan; the angles are still relative to the driving direction.

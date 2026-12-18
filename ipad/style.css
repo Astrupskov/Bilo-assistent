@@ -114,8 +114,6 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .measure.unsure .value, .measure.unsure .angle, .measure.unsure .dist { color: #9a9a9a; }
 .measure .since-unsure .value { color: #9a9a9a; }
 .measure .objects li.angle-unsure .angle { color: #9a9a9a; }
-.map .ol-rotate { top: auto; left: auto; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 136px); }
-.map .ol-rotate button { width: 48px; height: 48px; font-size: 26px; }
 @media (max-width: 600px) and (orientation: portrait) {
   .measure { left: 8px; right: 70px; width: auto; }
 }
