@@ -218,6 +218,30 @@ def _intersections(args):
     return 0
 
 
+def _pack(args):
+    try:
+        orens_link.ensure_importable()
+    except ImportError as e:
+        print(f"Error: O-Rens: not usable ({e})")
+        return 2
+    from . import pack
+    try:
+        s = pack.pack_package(args.package)
+    except pack.PackError as e:
+        print(f"Error: {e}")
+        return 2
+    except OSError as e:
+        print(f"Error: could not write the packed file ({e.strerror or e})")
+        return 1
+    print(f"Done: {s.path}\n  {s.tiles:,} tiles, {s.bytes / 1e6:,.1f} MB. Time: {_duration(s.seconds)}")
+    if s.skipped:
+        print(f"  {s.skipped:,} other files in tiles/ were left out")
+    for part in s.left_out:
+        print(f"  {part}: not finished, left out (run `{part}` again, then `pack`)")
+    print("Copy this one file to the iPad (Files app) and choose it under \"Hent løbspakke\".")
+    return 0
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="bilo_observator", description="Bilo-observatør prep app (race packages).")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -247,6 +271,12 @@ def build_parser():
                                    "road block is fetched.")
     i.add_argument("--package", required=True, help="the race package folder (made by `fetch`)")
     i.set_defaults(func=_intersections)
+    k = sub.add_parser("pack", help="pack a finished race package into one .bilo file for the iPad (offline)",
+                       description="Write a complete race package (tiles, and the intersections and objects when "
+                                   "they are there) as one file <package>.bilo next to the folder, for the iPad app's "
+                                   "\"Hent løbspakke\". Works offline.")
+    k.add_argument("--package", required=True, help="the race package folder (fetched completely)")
+    k.set_defaults(func=_pack)
     return p
 
 

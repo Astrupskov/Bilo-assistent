@@ -15,11 +15,17 @@ WORKFLOW = ROOT / ".github" / "workflows" / "pages.yml"
 # Every file that may be published. A new app file is added here on purpose; anything else (a saved track,
 # a screenshot, map tiles, a race package) makes the test fail before it can be committed and published.
 ALLOWED_FILES = {
-    "index.html", "app.js", "s0lib.js", "storage-worker.js", "sw.js", "style.css", "manifest.webmanifest",
-    "tests.html", "tests.js",
+    "index.html", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js", "sw.js", "style.css",
+    "manifest.webmanifest", "tests.html", "tests.js",
+    "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js", "vendor/LICENSE-ol.md", "vendor/LICENSE-proj4.md",
+    "vendor/SHA256SUMS", "vendor/README.md",
 }
 
-TEXT_FILES = sorted(p for p in IPAD.rglob("*") if p.is_file() and p.suffix in {".html", ".js", ".css", ".webmanifest"})
+# Vendored libraries (S4) are third-party code, copied unchanged: they are checked by hash below, not scanned (they
+# hold addresses in comments and code paths for loading from the network that the app never uses).
+VENDOR = IPAD / "vendor"
+TEXT_FILES = sorted(p for p in IPAD.rglob("*")
+                    if p.is_file() and p.suffix in {".html", ".js", ".css", ".webmanifest"} and VENDOR not in p.parents)
 HTML_FILES = [p for p in TEXT_FILES if p.suffix == ".html"]
 JS_FILES = [p for p in TEXT_FILES if p.suffix == ".js"]
 
@@ -72,5 +78,37 @@ def test_pages_workflow_publishes_only_ipad_from_master():
 
 def test_gitignore_keeps_tracks_out_of_git():
     lines = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
-    for pattern in ("tur-*.csv", "*.gpx", "packages/", "out/"):
+    for pattern in ("tur-*.csv", "*.gpx", "packages/", "out/", "*.bilo"):
         assert pattern in lines, f".gitignore lacks {pattern}"
+
+
+def test_vendored_libraries_are_unchanged():
+    """Every vendored file matches the SHA-256 recorded when it was copied from the npm tarball (T5, T6)."""
+    import hashlib
+    sums = {}
+    for line in (VENDOR / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split(maxsplit=1)
+        sums[name.lstrip("*")] = digest
+    assert set(sums) == {"ol.js", "ol.css", "proj4.js", "LICENSE-ol.md", "LICENSE-proj4.md"}
+    for name, digest in sums.items():
+        assert hashlib.sha256((VENDOR / name).read_bytes()).hexdigest() == digest, f"{name} changed"
+
+
+def test_the_app_loads_only_its_own_and_vendored_scripts():
+    html = (IPAD / "index.html").read_text(encoding="utf-8")
+    scripts = re.findall(r'<script[^>]*src="([^"]+)"', html)
+    assert scripts == ["vendor/proj4.js", "vendor/ol.js", "s0lib.js", "pkglib.js", "map.js", "app.js"]
+    assert "<script>" not in html, "no inline scripts"
+
+
+def test_offline_cache_holds_every_app_file():
+    sw = (IPAD / "sw.js").read_text(encoding="utf-8")
+    for name in ("index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js",
+                 "manifest.webmanifest", "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js"):
+        assert f'"{name}"' in sw, f"{name} is not in the offline cache"
+
+
+def test_vendored_files_keep_their_bytes_in_git():
+    """Without this, git turns line endings into CRLF on Windows and the hashes above stop matching."""
+    lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "ipad/vendor/** -text" in lines

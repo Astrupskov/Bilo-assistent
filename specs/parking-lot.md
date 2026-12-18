@@ -17,3 +17,10 @@
 - S4: the package's `intersections/roads/` folder (the fetched roads, PC only) is not needed on the iPad. Noted in S2.
 - S5/S6: a roundabout or a dual-carriageway crossing gives several intersections a few metres apart (no merging,
   product owner 2026-12-10); S5 may want to show them as one. Noted in S2.
+- S4 security review: `pack` should write a SHA-256 per part, and the iPad should check them, at least for
+  `objects.bin` and `intersections.json`, before S5 uses them (a bit flip in transfer would give wrong angles).
+- S4 security review: the iPad could read the tar's headers from the picked file before copying it, so a package
+  over a limit is refused before gigabytes are copied (`pack` already refuses such packages).
+- S4 security review: the package worker and the service worker get no CSP from GitHub Pages (only the page has
+  one); they hold no network code (tested), but a header-based CSP is not possible on Pages.
+- S5: turn the map with the driving direction (S4 is north up).

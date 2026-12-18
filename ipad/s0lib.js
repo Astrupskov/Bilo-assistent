@@ -1,6 +1,6 @@
 "use strict";
 
-// S0 helpers with no browser access, shared by the page (app.js) and the storage worker (importScripts).
+// S0 helpers with no browser access (formatting, GPS reading quality, track files), used by the page (app.js).
 // Tested by tests.html.
 
 (function (root) {
@@ -10,27 +10,6 @@
   // Thresholds for a GPS reading shown as sure (T9). ASSUMPTION - confirm.
   const MAX_FIX_AGE_MS = 5000;
   const MAX_FIX_ACCURACY_M = 30;
-
-  // Test data: word i of step s is a mixed hash of (s, i), so any block can be made again and checked
-  // without keeping a copy. The data does not repeat, so storage cannot compress it away.
-  function word(step, index) {
-    let x = (Math.imul(step + 1, 0x9e3779b1) ^ index) >>> 0;
-    x = Math.imul(x ^ (x >>> 16), 0x7feb352d);
-    x = Math.imul(x ^ (x >>> 15), 0x846ca68b);
-    return (x ^ (x >>> 16)) >>> 0;
-  }
-
-  function fillBlock(step, wordOffset, words) {
-    for (let i = 0; i < words.length; i++) words[i] = word(step, wordOffset + i);
-  }
-
-  // Index of the first wrong word, or -1 when the block is right.
-  function checkBlock(step, wordOffset, words) {
-    for (let i = 0; i < words.length; i++) {
-      if (words[i] !== word(step, wordOffset + i)) return i;
-    }
-    return -1;
-  }
 
   function isNumber(v) {
     return typeof v === "number" && Number.isFinite(v);
@@ -89,6 +68,6 @@
 
   root.S0 = {
     MIB, GIB, MAX_FIX_AGE_MS, MAX_FIX_ACCURACY_M,
-    fillBlock, checkBlock, formatBytes, formatSpeed, formatCourse, fixIsSure, formatAge, trackCsv, maxGap,
+    formatBytes, formatSpeed, formatCourse, fixIsSure, formatAge, trackCsv, maxGap,
   };
 })(typeof self !== "undefined" ? self : this);

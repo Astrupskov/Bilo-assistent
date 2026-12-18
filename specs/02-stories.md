@@ -6,7 +6,7 @@
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | merged 2026-12-18, waiting for a trial run |
 | S2 | Road intersections from GeoDanmark | prep | merged 2026-12-18, waiting for a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
-| S4 | Import the package, offline map, GPS position | ipad | not started |
+| S4 | Import the package, offline map, GPS position | ipad | built, waiting for review and the iPad checklist |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
 
@@ -437,6 +437,141 @@ printed counts, size and time, and look at the check image in `out/`.
 
 ## S4 – iPad: map
 - Import the package from Files, store it offline, show the Kort25 tiles in EPSG:25832 with the GPS position.
+
+### S4 plan (approved by the product owner 2026-12-18)
+Read: S0 app (`ipad/`), S0 results (GPS fine, 2 GB storage OK, screen lock stops GPS), S1 package layout and
+manifest (`package.py`, `tilegrid.py`), the S2 and S3 package additions, threat model T1/T4/T5/T9.
+
+**Getting the package onto the iPad: one file, not a folder**
+A 100 x 100 km package is about 33,000 tile files. Moving that many files through the Files app (cable, iCloud,
+OneDrive) is slow and fragile, and Safari on the iPad cannot reliably pick a whole folder. So the PC packs the race
+package into **one file** and the iPad imports that one file.
+- New prep command (offline, no key):
+  `python -m bilo_observator pack --package packages\<name>` writes `packages\<name>.bilo` next to the folder.
+- The file is a plain, uncompressed **tar** (PNG tiles are already compressed; tar can be opened with 7-Zip on the PC
+  to look inside). Only fixed names go in (T2): `manifest.json`, `tiles/kort25_L<level>_<col>_<row>.png`, and when
+  present `objects/index.json`, `objects/objects.bin` (S3) and `intersections/intersections.json` (S2). The S2 road
+  work folder and any other file stay on the PC.
+- Refuses an incomplete package (`complete: false`) with a clear message. Prints the file size and the time.
+- Size limit 8 GB (ASSUMPTION - confirm; the real size comes from your first trial package).
+
+**Import on the iPad**
+- Button "Hent løbspakke" opens the Files picker; you pick the `.bilo` file.
+- The file is copied in 8 MB steps into the app's own storage (OPFS, as in S0's test, from a Web Worker), with
+  progress ("Henter ... 1,2 GB af 2,4 GB") and a free-space check first. The package stays one file in storage; the
+  app makes a small list of where each tile sits in it (name, place, size), so a tile is read straight out of the
+  big file. No unpacking of 33,000 files.
+- Checks while importing (T1): every name must match the fixed names above; sizes and counts within limits; the
+  manifest must be format 1, EPSG:25832 and complete; a broken or cut-off file gives a Danish message, and the old
+  package (if any) is kept until the new one is fully in.
+- One package at a time; importing a new one replaces the old one. "Slet løbspakke" frees the space (packages are
+  kept 1-2 days, decision 2026-11-17). Asks the iPad to protect the storage from automatic deletion (as in S0).
+
+**Map**
+- OpenLayers 10.11.0 and proj4 2.23.0 (the stack in `CLAUDE.md`), **vendored now** into `ipad/vendor/` with their
+  licence files and recorded SHA-256 sums, not loaded from a CDN: S4 is the story where the app must work offline,
+  and the Content-Security-Policy can stay "own files only" (T4, T5). About 1.2 MB, cached by the service worker.
+- The tile grid comes from the package's manifest (origin, 512 px, metres per pixel per level), so nothing about the
+  grid is hard-coded in the app. Kort25 levels 0-5 are the map's zoom steps; tiles outside the area are blank.
+- North up in S4. Turning the map with the driving direction is S5 (parking lot until then).
+
+**GPS position**
+- `watchPosition` with high accuracy (as in S0). The position is converted to EPSG:25832 with proj4.
+- A blue dot with a circle for the accuracy. A reading older than 5 s or less accurate than 30 m is shown grey with
+  the text "Usikker position" (T9, same thresholds as S0).
+- The map follows the car. Moving the map by hand stops following; a "Følg bilen" button turns it back on, and
+  after 2 minutes without touching the map it goes back to following the car by itself (product owner,
+  2026-12-18). Tested with a faked clock in the browser run.
+- The screen is kept on while the map is shown (S0 showed that a locked screen stops GPS), with a note if the iPad
+  refuses.
+
+**The S0 test screen** (ASSUMPTION - confirm)
+The map becomes the main screen. The storage test from S0 is removed (it has done its job). The track recorder
+("Optag tur" / "Gem tur") is kept in a small "Mere" panel next to the package info, because S6's test drive will
+want tracks.
+
+**Files**
+| File | Change |
+|---|---|
+| `prep/src/bilo_observator/pack.py` (new) | Writes the `.bilo` tar from a complete package: fixed names only, size limit, temp file replaced on success. |
+| `prep/src/bilo_observator/cli.py` | `pack` command (thin). |
+| `prep/tests/test_s4_pack.py`, `test_s4_cli.py` (new) | See "Tests first". |
+| `ipad/pkglib.js` (new) | Pure functions, no browser access: tar header reading, name and size checks, manifest check, tile grid from the manifest, tile name for a map tile, GPS reading quality, metres from lat/lon via proj4. |
+| `ipad/package-worker.js` (new; replaces `storage-worker.js`) | Copies the picked file into OPFS in steps with progress, builds and stores the tile list, deletes a package. |
+| `ipad/map.js` (new) | OpenLayers map with the package's tiles read from storage, GPS dot, accuracy circle, follow mode. |
+| `ipad/index.html`, `app.js`, `style.css` | Map screen, "Mere" panel (package info, import, delete, track recorder); S0 storage test removed. |
+| `ipad/vendor/` (new) | `ol.js`, `ol.css`, `proj4.js`, licences, `SHA256SUMS`. |
+| `ipad/sw.js` | New files in the offline cache, cache version bumped. |
+| `ipad/tests.html`, `tests.js` | Tests for `pkglib.js`, written first. |
+| `tools/s4_demo_package.py` (new) | Makes a small fake package with numbered tiles (no map data, no network) for local screenshots. |
+| `specs/02-stories.md`, `decisions.md`, `parking-lot.md` | Status, decisions, map turning (S5). |
+
+**Tests first**
+1. Pack (pytest): a complete package gives a tar with exactly the allowed names and the same bytes; an incomplete
+   package is refused; unknown files and the S2 road folder are left out; nothing is written except the `.bilo`
+   file; no temp file left after a failure; size limit enforced.
+2. `pkglib.js` (browser test page): tar headers read right, including a cut-off file and a bad checksum; names
+   outside the allowed list refused (also `../` and absolute paths); manifest check; tile name for each level from a
+   hand-computed tile; GPS quality thresholds.
+3. Coordinates (T9): lat/lon to EPSG:25832 against hand-checked points (e.g. a known UTM 32N point in Sjælland, to
+   within 0.1 m), and a tile's corners against the S1 grid formula.
+4. Local run in Chromium (Playwright): import the demo package, the map shows the right tiles at every level, a faked
+   GPS position puts the dot on the right tile, a stale or inaccurate fix turns grey, a corrupt and a cut-off file
+   give the Danish message and keep the old package, delete frees the space, reload works offline. Screenshots.
+5. `pytest -q` full quick suite; `security-reviewer` for T1 (iPad import), T5, and a re-run of the earlier checks,
+   as the threat model's review schedule says for S4.
+
+**Status (2026-12-18): built, waiting for review and the iPad checklist.**
+- Built as planned: `pack` command (`pack.py`), `pkglib.js`, `package-worker.js`, `map.js`, the map screen with the
+  "Mere" panel, OpenLayers 10.11.0 and proj4 2.23.0 in `ipad/vendor/` (SHA-256 checked by a test, kept byte for
+  byte by `.gitattributes`), follow mode with the 2-minute return, `tools/s4_demo_package.py` and
+  `tools/s4_browser_check.js`. The S0 storage test is removed; the track recorder is in "Mere".
+- Changes from the plan: the pack CLI tests are in `test_s4_pack.py` (no separate `test_s4_cli.py`); the map can
+  always be zoomed out to level 5, also for a small area (the centre stays near the area); the status line says
+  when the car is outside the package's area.
+- Tests: `test_s4_pack.py` (36, with the security fixes), `test_ipad_publish.py` (vendored hashes, script list,
+  offline cache), `ipad/tests.html` 28 passed. Full quick suite: 383 passed, 2 skipped. No slow tests in S4.
+- Browser run (Chromium 1.63 Playwright, `tools/s4_browser_check.js`, 22 checks passed, screenshots in `out/s4/`):
+  import of a 24 x 24 km demo package (2,057 numbered tiles, 22 MB); the GPS dot for Havdrup (55.55 N, 12.10 E)
+  lies in tile L0 461/405 and L1 230/202 at the right spot inside the tile; zoom by hand from level 5 to past
+  level 0; follow button after a touch, following again after 2 minutes (fake clock); stale and inaccurate fixes
+  grey with "Usikker position"; outside the area; a wrong file and a cut-off file refused with the old package
+  kept; a second import leaves one package; offline reload shows the map; delete removes every file; no console
+  or CSP errors.
+- `security-reviewer` (T1, T2, T4, T5, T6, T7, T8, T9): no high findings. Fixed with tests: the demo script only
+  ever remakes `packages/s4-demo`; `pack` gives a readable error for a bad tile count, refuses links, checks every
+  tile is a 512 x 512 PNG under O-Rens's cap and every part is under the iPad's limits; the iPad checks the same
+  PNG header per tile, accepts only O-Rens's Kort25 grid and an area inside Denmark of at most 100 km; worker
+  commands run one at a time; a good import always clears the other slot. Not fixed (parking lot): per-part
+  checksums (needed before S5 uses objects), checking the limits before copying on the iPad.
+- Not verified: anything on the real iPad (Safari, a several-GB file, real GPS) and real Kort25 tiles.
+
+**Checklist for you on the iPad** (the acceptance)
+1. On the PC: run S1's 10 x 10 km trial fetch (if not done yet), then `pack`; report the `.bilo` size.
+2. Copy the file to the iPad (Files: cable, iCloud or OneDrive), open the app, "Hent løbspakke": report the time.
+3. Flight mode on, close and reopen the app: the map is still there and zooms through all levels.
+4. In the car inside the trial area: the dot follows the car on the right road; note anything off.
+5. "Slet løbspakke" afterwards.
+
+**Risks**
+- Package size is still unknown (no S1 trial yet). If a full package is far over the 2 GB S0 tested, the import may
+  hit the iPad's storage limit; the trial package shows it early. S4 does not shrink packages.
+- Copying several GB on the iPad takes time (S0 wrote 2 GB without trouble, but did not report the time). While a
+  file is imported the iPad needs room for both the file in Files and the copy (you can delete the Files copy after).
+- Safari on iPad may treat a picked file of several GB differently from Chromium; only your iPad run shows it.
+- OpenLayers is large (1 MB); it is loaded once and cached, so this costs nothing during a race.
+- I cannot test on an iPad or with real Kort25 tiles: logic and screens are tested locally with fake tiles.
+
+**Starting point (answered 2026-12-18)**: S1, S2 and S3 were merged into `master` first; S4 starts from it.
+
+**Cost**
+- Tokens: medium to high. The largest iPad story: a map library, an import path for very large files, about 25
+  tests, and 8-10 browser screenshots. One session, plus one `security-reviewer` read.
+- Your time: plan review (15 min), diff review (30 min), trial fetch and pack (15 min, if the trial is not done),
+  iPad checklist (30 min plus a short drive).
+- Batching: do the trial fetch, `objects`, `intersections` and `pack` in one sitting, so S1-S4 trial results come
+  in one message.
+
 
 ## S5 – iPad: measurements
 - Driving direction from the GPS track; metres since the last intersection or turn; the 3 nearest objects with

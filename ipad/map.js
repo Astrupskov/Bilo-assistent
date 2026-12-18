@@ -1,0 +1,152 @@
+"use strict";
+
+// S4: the offline Kort25 map (OpenLayers, vendored) with the car's GPS position.
+// Tiles are read straight out of the stored package file (one tar in OPFS) through the tile list made at import;
+// nothing is loaded from the network (T4).
+
+(function (root) {
+  const DOT_SURE = "#1565c0";
+  const DOT_UNSURE = "#8a8a8a";
+  const EXTRA_ZOOM = 0.5;       // one step closer than level 0 (1.25 m/px shown at 0.625 m/px)
+
+  let registered = false;
+
+  function register() {
+    if (registered) return;
+    proj4.defs("EPSG:25832", PKG.UTM32N);
+    ol.proj.proj4.register(proj4);
+    registered = true;
+  }
+
+  function styles(sure) {
+    const colour = sure ? DOT_SURE : DOT_UNSURE;
+    return {
+      circle: new ol.style.Style({
+        fill: new ol.style.Fill({ color: sure ? "rgba(21,101,192,0.15)" : "rgba(120,120,120,0.18)" }),
+        stroke: new ol.style.Stroke({ color: colour, width: 1.5 }),
+      }),
+      dot: new ol.style.Style({
+        image: new ol.style.Circle({
+          radius: 9,
+          fill: new ol.style.Fill({ color: colour }),
+          stroke: new ol.style.Stroke({ color: "#ffffff", width: 3 }),
+        }),
+      }),
+    };
+  }
+
+  // target: the map element. pkg: checked manifest (pkglib.checkManifest). index: {tiles: {key: [offset, size]}}.
+  // file: the stored package (a File from OPFS). onFollowChange(following) is called when follow mode changes.
+  function create(target, pkg, index, file, onFollowChange) {
+    register();
+    const projection = ol.proj.get("EPSG:25832");
+    const grid = PKG.tileGrid(pkg);
+    const tileGrid = new ol.tilegrid.TileGrid({
+      origin: grid.origin, resolutions: grid.resolutions, tileSize: grid.tileSize,
+    });
+
+    const source = new ol.source.TileImage({
+      projection, tileGrid, transition: 0, interpolate: false,
+      // OpenLayers counts tile rows down from a top-left origin, as the S1 grid does: x = col, y = row.
+      tileUrlFunction(coord) {
+        const level = grid.levels[coord[0]];
+        const key = PKG.tileKey(level, coord[1], coord[2]);
+        return Object.prototype.hasOwnProperty.call(index.tiles, key) ? key : undefined;
+      },
+      tileLoadFunction(tile, key) {
+        const img = tile.getImage();
+        const [offset, size] = index.tiles[key];
+        const url = URL.createObjectURL(file.slice(offset, offset + size, "image/png"));
+        const done = () => URL.revokeObjectURL(url);
+        img.addEventListener("load", done, { once: true });
+        img.addEventListener("error", done, { once: true });
+        img.src = url;
+      },
+    });
+
+    const [minx, miny, maxx, maxy] = pkg.area;
+    const margin = 2000;
+    const resolutions = grid.resolutions.concat([grid.resolutions[grid.resolutions.length - 1] * EXTRA_ZOOM]);
+    const view = new ol.View({
+      projection,
+      resolutions,
+      constrainResolution: true,
+      constrainOnlyCenter: true,   // the centre stays near the area; every level can be shown, even for a small area
+      extent: [minx - margin, miny - margin, maxx + margin, maxy + margin],
+      center: [(minx + maxx) / 2, (miny + maxy) / 2],
+      resolution: grid.resolutions[Math.max(0, grid.resolutions.length - 2)],
+    });
+
+    const accuracy = new ol.Feature();
+    const dot = new ol.Feature();
+    const position = new ol.layer.Vector({ source: new ol.source.Vector({ features: [accuracy, dot] }) });
+
+    const map = new ol.Map({
+      target,
+      layers: [new ol.layer.Tile({ source, preload: 1 }), position],
+      view,
+      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }),
+    });
+
+    target.__map = map;      // read by tools/s4_browser_check.js only
+    const follow = new PKG.Follow();
+    let last = null;
+
+    function setFollowing() {
+      if (onFollowChange) onFollowChange(follow.following);
+    }
+
+    function centreOnCar() {
+      if (last && follow.following) view.setCenter(last.xy);
+    }
+
+    // Any touch, drag or wheel on the map counts as moving it by hand.
+    const touched = () => {
+      const was = follow.following;
+      follow.touched(Date.now());
+      if (was) setFollowing();
+    };
+    map.on("pointerdrag", touched);
+    map.getViewport().addEventListener("wheel", touched, { passive: true });
+    map.getViewport().addEventListener("touchstart", (e) => { if (e.touches.length > 1) touched(); }, { passive: true });
+
+    const ticker = setInterval(() => {
+      if (follow.tick(Date.now())) {
+        centreOnCar();
+        setFollowing();
+      }
+    }, 1000);
+
+    return {
+      map,
+      // xy in EPSG:25832, accuracy in metres, sure: the reading is fresh and accurate (T9).
+      showPosition(xy, accuracyM, sure) {
+        last = { xy };
+        const s = styles(sure);
+        dot.setGeometry(new ol.geom.Point(xy));
+        dot.setStyle(s.dot);
+        accuracy.setGeometry(new ol.geom.Circle(xy, Math.max(accuracyM, 1)));
+        accuracy.setStyle(s.circle);
+        centreOnCar();
+      },
+      markUnsure() {
+        dot.setStyle(styles(false).dot);
+        accuracy.setStyle(styles(false).circle);
+      },
+      followCar() {
+        follow.resume();
+        centreOnCar();
+        setFollowing();
+      },
+      isFollowing() {
+        return follow.following;
+      },
+      destroy() {
+        clearInterval(ticker);
+        map.setTarget(null);
+      },
+    };
+  }
+
+  root.BiloMap = { create };
+})(typeof self !== "undefined" ? self : this);

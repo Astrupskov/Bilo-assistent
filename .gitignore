@@ -14,3 +14,5 @@ packages/
 # GPS tracks saved from the iPad app: personal location data, never in git or on GitHub Pages (T4)
 tur-*.csv
 *.gpx
+# Packed race packages for the iPad (S4)
+*.bilo
