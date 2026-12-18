@@ -10,3 +10,5 @@ specs/decisions.md merge=union
 specs/parking-lot.md merge=union
 *.png binary
 *.tif binary
+# Vendored libraries: kept byte for byte, so their SHA-256 sums match (S4)
+ipad/vendor/** -text
