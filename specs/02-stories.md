@@ -2,7 +2,7 @@
 
 | # | Story | Part | Status |
 |---|---|---|---|
-| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | on iPad test |
+| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | iPad test done, waiting for review |
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
 | S2 | Road intersections from GeoDanmark | prep | not started |
 | S3 | Map objects from the Kort25 colour groups | prep | not started |
@@ -81,6 +81,22 @@ ASSUMPTION - confirm: track file format is CSV (time, latitude, longitude, accur
 1. Repository: `https://github.com/Astrupskov/Bilo-assistent` (public). A GitHub Actions workflow publishes only
    `ipad/` when `master` is pushed; the app is at `https://astrupskov.github.io/Bilo-assistent/`.
 2. S0 is merged into `master` and pushed before the iPad checklist; it stays "on iPad test" until the numbers are in.
+
+### S0 results (new iPad, 2026-12-12 to 2026-12-18)
+Reported by the product owner 2026-12-18; GPS numbers from four recorded tracks (not committed, T4).
+- **Storage:** "Gem testdata" and "Kontrollér" completed with everything OK every time (product owner's report;
+  MB, time and estimate numbers were not reported).
+- **GPS update rate:** 1 reading per second while driving (84 km, up to 127 km/h); no gap over 5 s while moving.
+  Recording kept running for 4-6 hours. Cold start indoors: one reading per 15 s for about 12 min while
+  accuracy improved from 18 m to 3 m.
+- **Accuracy:** 3-6 m while driving (median 2.9 m overall), about 16 m when parked near buildings, never over 43 m.
+- **Speed:** present on every moving reading; matches speed from positions (median difference 0.04 m/s).
+- **Course** vs. direction from positions: median error 0.7° above 36 km/h, 2° at 18-36 km/h, 6° at 7-18 km/h,
+  unusable below 7 km/h. When stopped the iPad reports speed 0 and keeps the last course.
+- **Screen lock:** locking the screen for 2.5 min stopped the readings for that time (confirmed by the product owner);
+  after unlocking the first reading had 18 m accuracy.
+- **For S5:** use GPS speed and course directly; trust course only above about 10 km/h and keep the last good
+  direction below it. ASSUMPTION - confirm. The screen must stay on during a race.
 
 ## S1 – Map tiles
 - `python -m bilo_observator fetch --centre X Y` (or a bbox) for a 100 x 100 km area, EPSG:25832.
