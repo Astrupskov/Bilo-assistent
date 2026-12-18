@@ -2,10 +2,10 @@
 
 | # | Story | Part | Status |
 |---|---|---|---|
-| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | iPad test done, waiting for review |
-| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | not started |
+| S0 | iPad test: offline storage, GPS speed and driving direction | ipad | done (results 2026-12-18) |
+| S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | merged 2026-12-18, waiting for a trial run |
 | S2 | Road intersections from GeoDanmark | prep | not started |
-| S3 | Map objects from the Kort25 colour groups | prep | not started |
+| S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
 | S4 | Import the package, offline map, GPS position | ipad | not started |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
@@ -105,6 +105,94 @@ Reported by the product owner 2026-12-18; GPS numbers from four recorded tracks 
 - Reports the measured size and time. The user runs the fetch; the agent tests with a mocked HTTP layer.
 - Also: port `tests/test_secret_guard.py` and a key helper from O-Rens, or reuse O-Rens's helper.
 
+### S1 plan (approved by the product owner 2026-12-10)
+Read in O-Rens (`src/orens/fetch/tiles.py`, `tile_cache.py`, `wms.py`, `area.py`, `keystore.py`, `limits.py`).
+
+**What O-Rens gives and where it does not fit a 100 x 100 km package**
+- `TileKey` (grid from `GRID_ORIGIN`, 512 px tiles, `file_name` made from the grid only) and `fetch_tile` (same-host
+  HTTPS, size and time limits, PNG of exactly 512 x 512, key removed from errors): used as they are.
+- `tiles_for` returns at most 120 tiles nearest the centre (it is made for a screen view), so it cannot list a whole
+  race area. The prep app lists the tiles itself from `TileKey` / `GRID_ORIGIN` / `LEVELS` (a few lines, same
+  formula); a test checks that it gives the same tiles as `tiles_for` on a small area.
+- `TileCache` is a cache that removes old tiles above 500 MB. It is used for the package's tile folder with
+  `max_bytes` set far above the package limit, so nothing is ever removed; `get` re-checks a tile on disk (PNG only,
+  exact size) and removes a broken one, which gives resume for free.
+- `fetch_tile` does not retry; `_get_tile` does but is private. The prep app retries a tile itself on a `FetchError`
+  marked `retry` (network, HTTP 5xx), 2 more times, 3 s apart (O-Rens's numbers); a key error stops at once.
+- O-Rens's race-area limit (`checked_race_area`, 50 km per side) is for its own maps and is not used here.
+
+**Tile counts for 100 x 100 km (measured with the grid formula)**: L0 24,649, L1 6,241, L2 1,600, L3 400-420,
+L4 100-121, L5 25-36: about **33,000 tiles**, as the overview estimated. Size per tile is unknown until a real fetch;
+at 50-150 KB per tile that is 1.6-5 GB, so S1's first real run is a small trial area (see "Your part").
+
+**Command**
+```
+python -m bilo_observator fetch --centre 575000 6225000 [--size-km 100] [--levels 0-5] --out packages\<name>
+python -m bilo_observator fetch --bbox MINX MINY MAXX MAXY --out packages\<name>
+```
+- Area checked before any request: finite numbers, inside Denmark's box (`orens.geo.DENMARK_BBOX`), at most 100 km
+  on each side, at most 40,000 tiles (T1). ASSUMPTION - confirm: 100 km and 40,000 tiles as hard limits.
+- Free disk space is checked against an estimate before starting (ASSUMPTION - confirm: 150 KB per tile + 1 GB margin).
+- Progress line every 100 tiles: done / total, MB so far, tiles per minute, time left. Ctrl+C stops after the
+  current tile; running the same command again continues (tiles already on disk are checked, not fetched again).
+- At the end it prints the measured size and time; both go in the manifest.
+- The key: reuse O-Rens's `orens.keystore.current_key()` (the `DATAFORDELER_APIKEY` variable when run from source,
+  else Bilo-Kort's key in Windows Credential Manager). The key is passed to `fetch_tile` only, never printed,
+  logged or written. No key: a clear message and exit code 2. `orens.keystore` is added to the allowed O-Rens imports.
+
+**Race package layout** (folder chosen with `--out`; names from the grid or fixed names only, T2)
+```
+<package>/manifest.json
+<package>/tiles/kort25_L<level>_<col>_<row>.png
+```
+`manifest.json`: `format` (1), `created`, `complete` (false until every tile is there), `crs` (EPSG:25832),
+`area` (the requested bbox), `grid` (origin, tile px, metres per pixel per level), `levels`, `tiles` (count per level
+and total), `bytes`, `fetch_seconds`, `prep_version`, `orens_commit`. Written through a temp file and replaced on
+success; written at the start (`complete: false`) and at the end. No key, URL or request text in it.
+
+**Files**
+| File | Change |
+|---|---|
+| `prep/src/bilo_observator/tilegrid.py` (new) | Area checks and the list of tiles per level for a bbox. |
+| `prep/src/bilo_observator/package.py` (new) | Fetch loop: skip tiles on disk, fetch with retry, progress, stop, manifest. HTTP only through `orens.fetch`. |
+| `prep/src/bilo_observator/cli.py` | `fetch` command (thin). |
+| `prep/tests/test_s1_tilegrid.py`, `test_s1_package.py`, `test_s1_cli.py` (new) | See "Tests first". |
+| `prep/tests/test_secret_guard.py` (new) | Ported from O-Rens unchanged except the hook's path (the hook is the same file). |
+| `prep/tests/test_scaffold.py` | `orens.keystore` added to the allowed imports. |
+| `tools/s1_overview.py` (new) | Check image: the L5 tiles of a package joined into one picture in `out/`. |
+| `prep/src/bilo_observator/overview.py` (new, added while building) | The joining code for the check image, so it is tested. |
+| `specs/02-stories.md`, `specs/decisions.md` | Status and decisions. |
+
+**Tests first** (HTTP mocked at `orens.fetch.wms.urlopen` with real 512 x 512 PNGs; no network)
+1. Tile list: counts per level for a 100 x 100 km area; every corner of the area is covered at every level; same
+   tiles as `tiles_for` on a small area; bad numbers, outside Denmark, over 100 km and over 40,000 tiles refused.
+2. Fetch: a small area writes every tile and a complete manifest with the right fields and counts.
+3. Resume: a second run makes no requests; a broken or cut-off tile on disk is fetched again; a stop half-way leaves
+   `complete: false` and the next run finishes it.
+4. Errors: a network error is retried then succeeds; a 403 stops at once with a readable message; a non-PNG or
+   wrong-size answer stops; no temp files are left after a failure.
+5. Key safety: the fake key appears in no file of the package and in no printed output, including errors.
+6. Paths: nothing is written outside `--out`; the CLI's `--help`, missing key and bad area give exit codes.
+7. `test_secret_guard.py` (ported) and the full quick suite pass.
+
+**Risks**
+- Package size: if Kort25 tiles are large, 100 x 100 km at level 0 may pass S0's 2 GB. The trial run shows it early;
+  then the fix (e.g. fewer levels or a smaller area) is a decision for you, not built in S1.
+- Fetch time: about 33,000 requests one after another, probably several hours (O-Rens S25 measured 300 MP in 86 s in
+  big tiles; small tiles cost more per pixel). Stop/resume makes this safe to split over evenings.
+- Datafordeler's terms for 33,000 requests (open question in the overview); the fetch is one request at a time with
+  no parallel requests.
+- 33,000 files in one folder is fine on Windows; how the iPad imports them (one file or a folder) is S4's question.
+- I cannot reach Datafordeler: everything is tested with a mocked HTTP layer; size and time come from your run.
+
+**Your part after the code**: run a trial of 10 x 10 km (about 340 tiles, a few minutes), send me the printed size and
+time and the `out/` check image; then the full 100 x 100 km run when it suits you.
+
+**Cost**
+- Tokens: medium. O-Rens's fetch code is already read; three small modules, about 25 tests, one ported test file.
+  One session. `security-reviewer` for T1, T2, T3, T6, T7 before the merge is one extra read.
+- Your time: plan review (10 min), diff review (20 min), trial run (10 min), full run (hours, unattended).
+
 ## S2 – Intersections
 - Fetch GeoDanmark `Vejmidte` for the area (Datafordeler WFS, same key), build the road graph, write every node with
   3 or more roads as an intersection to the package. Compare with Kort25 on a known area.
@@ -112,6 +200,139 @@ Reported by the product owner 2026-12-18; GPS numbers from four recorded tracks 
 ## S3 – Map objects
 - Classify each tile with O-Rens's colour groups; turn each group into objects: points, lines, area corners.
 - Write a compact spatial index to the package. Check images in `out/` for a known area.
+
+### S3 plan (approved by the product owner 2026-12-10)
+Read in O-Rens at master `0f9aee8` (what you have locally; S2 moves `prep/ORENS_COMMIT` to the same commit, which S3
+needs too): `src/orens/core/groups.py` (the Kort25 group table), `remove_color.py` (`group_parts`: exact colours plus
+CIELAB ΔE76 within 20, anchored to exact pixels), `shape_groups.py` (`split_shapes`: Trees and Spot heights found by
+shape, S53a), `specs/signatures.md`. Measured on O-Rens's real native crops (`tests/data/crops/havdrup_native_600`,
+`ejby_native_600`, read only).
+
+**What the colour groups give (measured on the crops)**
+- O-Rens already tells Trægruppe from Levende hegn (its Trees group, S53a) and finds spot heights (dot + number), and
+  its Building fill now holds grey buildings, silos and tanks (`#919191`, S118). S3 uses these as they are.
+- Paths and Boundaries are dashed (gaps of 3-4 px); contours are broken where text, paths or roads lie on top. A
+  closing of 5 px joins them into whole lines. Contour height labels ("28", "32") are in the contour colour.
+- Fills (buildings, built-up grey, wood, ...) are cut by every line drawn over them, and the masks have hundreds of
+  1-3 px specks from text edges: small specks are dropped.
+- Speed: a colour mask costs about 30 ms per call whatever the window size, so tile by tile (24,649 level-0 tiles x
+  17 groups) would take about 8 hours. On blocks of 4 x 4 tiles (2,048 px) `split_shapes` plus 17 core masks take
+  4.5 s per block here: **about 2 hours for 100 x 100 km**. So the work is done in blocks of 4 x 4 level-0 tiles plus
+  a margin of 160 px from the neighbour tiles (O-Rens's `shape_groups.PAD`; about 17 MB per block, uint8; the area is
+  never held in one image).
+
+**Object types** (ASSUMPTION - confirm: the list, the Danish names and the size limits)
+| Type (Danish, shown on the iPad later) | From group | Shape | Rule |
+|---|---|---|---|
+| Trægruppe | Trees (O-Rens, by shape) | point | the centre of each tree disc |
+| Levende hegn | Hedges/trees (trees already taken out) | line | after a 5 px closing |
+| Kote | Spot heights (O-Rens, by shape) | point | the centre of the dot (its number belongs to it) |
+| Kilde | Water | point | round component under 60 px |
+| Vandløb/grøft | Water | line | every other component |
+| Sti | Paths | line | dashes joined by a 5 px closing |
+| Højdekurve | Contours | line | joined by a 5 px closing; lines shorter than 25 m dropped (removes most height labels) |
+| Grænse | Boundaries | line | dashes joined by a 5 px closing |
+| Bygning | Building fill (black and grey buildings, silos, tanks) | area | corners; under 20 px (≈ 30 m²) dropped |
+| Bebyggelse, Industri, Bykerne, Park, Skov, Hede, Vådområde, Sportsanlæg | the fill groups (Wetland together with Wetland stripes) | area | corners; areas under 100 px (≈ 150 m²) dropped |
+
+Not objects: Water names (text) and Roads/rail (roads and intersections are S2; railways share the road colours,
+so they go to the parking lot).
+
+**Geometry** (all in EPSG:25832 from the tile grid; a pixel centre is `minx + (col + 0.5) * 1.25`, `maxy - (row + 0.5) * 1.25`)
+- Point: centre of the component.
+- Line: skeleton (scikit-image) traced into polylines, simplified to within 1.5 m (OpenCV `approxPolyDP`). The iPad
+  then measures to the nearest point on the line (decision 2026-11-20).
+- Area: outline (OpenCV `findContours`), simplified to within 2.5 m, and a **corner** is a vertex where the outline
+  turns more than 30° (overview, ASSUMPTION - confirm). Only corners are stored (decision: nearest corner).
+- Block edges: geometry is cut at the block's own edge; corners that come from the cut are never kept (the 32 px margin
+  shows the true outline), and an object that crosses a block edge keeps **one object number**, so the iPad can show
+  "3 nearest objects" as three different things, not three corners of one wood.
+
+**Race package additions** (fixed names only, T2; nothing else in the package changes)
+```
+<package>/objects/index.json     small JSON: format, crs, origin, cell size, grid size, type table, counts, byte offsets
+<package>/objects/objects.bin    fixed little-endian layout, no pickle (T1)
+<package>/manifest.json          one new key "objects": {format, types, counts per type, bytes, seconds, complete}
+```
+`objects.bin`: a grid of 1 km cells (100 x 100 for a full area). Per cell a list of parts; a part is
+`object number (u32), type (u8), shape (u8), vertex count (u16), first vertex (u32)`; vertices are `x, y (u16)` in
+decimetres from the cell's corner (lines are cut at cell edges, so this always fits). The iPad reads the cells around
+the car only. Estimate from the crops: 13 km of lines and 1,000-2,700 corners per km², so **about 50-200 MB for
+100 x 100 km**; hard limit 500 MB (ASSUMPTION - confirm), checked while writing (PC) and when importing (S4).
+
+**Command** (offline: no key, no network)
+```
+python -m bilo_observator objects --package packages\<name>
+```
+- Needs a complete package (`complete: true` from S1); refuses otherwise with a clear message.
+- Progress line every 10 blocks: blocks done / total, objects so far, time left. Ctrl+C stops after the current block;
+  running the same command again continues (finished blocks are kept in `objects/work/`, removed at the end).
+- Prints counts per type, size and time; the same go in the manifest.
+
+**Files**
+| File | Change |
+|---|---|
+| `prep/src/bilo_observator/objects.py` (new) | Blocks, `orens.core.shape_groups.split_shapes` and `orens.core.remove_color.group_parts` (core only), cleaning, points/lines/corners, object numbers across blocks. |
+| `prep/src/bilo_observator/objindex.py` (new) | Writes and reads `objects.bin` / `index.json`, with size checks (the reader is what S4 copies to JavaScript). |
+| `prep/src/bilo_observator/cli.py` | `objects` command (thin). |
+| `prep/tests/test_s3_*.py` (new) | See "Tests first". |
+| `tools/s3_check_image.py` (new) | Check image in `out/`: the objects drawn over the map tiles (one colour per type, corners as squares, points as circles). |
+| `specs/02-stories.md`, `specs/decisions.md`, `specs/parking-lot.md` | Status, decisions, railways and grey buildings. |
+No change to S1's files (`package.py`, `tilegrid.py`), so S2 can work beside it. No new packages (scikit-image and
+OpenCV are already in `requirements.txt`).
+
+**Tests first** (synthetic tiles drawn with the exact legend colours, plus the real O-Rens crops; no network)
+1. Shapes: a Trægruppe dot gives one point at its centre (±1 m); a hedge gives one line with the right ends (±2 m);
+   a dashed path with 4 px gaps is one object; a rectangular building gives its 4 corners (±1.5 m), an L-shaped one 6;
+   a round pond-like area gives no false corners; specks of 1-3 px give nothing.
+2. Coordinates: hand-computed EPSG:25832 values for a pixel in a known tile (T9).
+3. Block edges: a line and a building drawn across a block edge give one object number each, and no corners on the cut.
+4. Index: write then read gives every part back; the right cells are found for a point; a truncated, oversized or
+   wrong-format file gives a readable error; a part never spills out of its cell.
+5. Real crops: the Havdrup crop gives the Trægruppe dots one sees (about 30), the stream as a line, and its buildings'
+   corners; check image saved in `out/` and described.
+6. Command: an incomplete package is refused; stop and resume give the same result as one run; nothing is written
+   outside `<package>/objects/` and the manifest; the manifest keeps its S1 fields.
+7. Slow test: time for one 4 x 4 block of real-looking tiles, to confirm the 2 hour estimate.
+8. Full quick suite passes; `security-reviewer` for T1, T2, T6, T7, T9 before the merge.
+
+**Risks**
+- The thresholds above (dot size, closing, corner angle, minimum sizes) are first guesses from two small crops. The
+  check images on a real trial package are where they get tuned; tuning is cheap (constants, one re-run).
+- Contours and built-up blocks are everywhere, so "3 nearest" will often be contours and block corners. That matches
+  "all object types first"; S5/S6 remove types after testing (decision 2026-11-20).
+- Corners of fill areas are cut by roads, so built-up grey gives corners at every street edge.
+- Run time is measured here on 4 cores; your PC may be faster or slower. Parallel blocks would cut it, but are not
+  planned (parking lot) unless the trial run is too slow.
+- I cannot see a real 100 x 100 km package: everything is tested on synthetic tiles and the O-Rens crops.
+
+**Status (2026-12-10): built, waiting for review and a trial run.**
+- Built as planned: `objects.py`, `objindex.py`, `objimage.py`, the `objects` command, `tools/s3_check_image.py`.
+  Changes from the plan, found on the crops: dashed lines (Sti, Grænse) are joined with a 9 px closing (Havdrup's
+  paths have gaps up to 8 px; 5 px left 72 pieces, 9 px leaves about 40 of which one is the town's path network);
+  a spring (Kilde) is a part of the water mask at least 7 px across (streams are up to 5-6 px; the first rule found
+  dots along every wide stream); fill areas bridge thin lines drawn over them (7 px, never across white) and fill
+  holes that are mostly not white (buildings, text), so built-up grey no longer gets a corner at every house.
+- Tests: `test_s3_objindex.py`, `test_s3_find.py`, `test_s3_package.py`, `test_s3_cli.py` (quick), `test_s3_slow.py`
+  (slow). Full quick suite: 290 passed, 2 skipped. Slow: `test_s3_slow.py` only (changed area).
+- Measured: 5.9 s per 4 x 4 block of real town map on 4 cores: **about 2.6 hours and 255 MB for 100 x 100 km if it
+  were all town** (rural areas have fewer objects, so less).
+- Check images: `python tools\s3_check_image.py --crop havdrup_native_600` (and `ejby_native_600`) write
+  `out\s3_crop_<name>_0_0_all.png`. On Havdrup: 21 tree groups, 3 spot heights, 15 hedges, 10 streams, 40 paths,
+  39 contour pieces, 9 boundary pieces, 122 buildings, 17 built-up areas, 7 woods, 1 wetland.
+- `security-reviewer` (T1, T2, T3, T6, T7, T8, T9): no high findings. Fixed with tests: work files checked value by
+  value and tied to the thresholds and O-Rens commit; bad manifest/index fields give readable errors; tile byte cap;
+  leftover temp files removed; the index reader checks vertex counts per shape; a padded block's position is tested.
+  Not fixed (older than S3): `prep/requirements.txt` is not pinned, so pip-audit is not reproducible (parking lot).
+
+**Your part after the code**: run `objects` on the 10 x 10 km trial package from S1 (a minute or two), send me the
+printed counts, size and time, and look at the check image in `out/`.
+
+**Cost**
+- Tokens: medium to high. The largest prep story so far (two new modules, about 30 tests, line tracing written here
+  because no new package is allowed). One session, plus one `security-reviewer` read.
+- Your time: plan review (15 min), diff review (30 min), trial run and check image (15 min), full run (about 2 hours,
+  unattended).
 
 ## S4 – iPad: map
 - Import the package from Files, store it offline, show the Kort25 tiles in EPSG:25832 with the GPS position.
