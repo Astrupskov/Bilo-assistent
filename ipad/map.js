@@ -3,13 +3,43 @@
 // S4: the offline Kort25 map (OpenLayers, vendored) with the car's GPS position.
 // Tiles are read straight out of the stored package file (one tar in OPFS) through the tile list made at import;
 // nothing is loaded from the network (T4).
+// S5: the 3 nearest map objects and the last intersection or turn are marked, and the map can turn with the car
+// ("kør op") or stay north up.
 
 (function (root) {
   const DOT_SURE = "#1565c0";
   const DOT_UNSURE = "#8a8a8a";
   const EXTRA_ZOOM = 0.5;       // one step closer than level 0 (1.25 m/px shown at 0.625 m/px)
 
+  const OBJ_COLOUR = "#c2185b";
+  const RAD = Math.PI / 180;
+
   let registered = false;
+
+  function objectStyle(n, sure) {
+    const colour = sure ? OBJ_COLOUR : DOT_UNSURE;
+    return new ol.style.Style({
+      image: new ol.style.Circle({
+        radius: 11, fill: new ol.style.Fill({ color: colour }), stroke: new ol.style.Stroke({ color: "#fff", width: 2 }),
+      }),
+      text: new ol.style.Text({ text: String(n), fill: new ol.style.Fill({ color: "#fff" }), font: "bold 13px sans-serif" }),
+    });
+  }
+
+  function lineStyle(sure) {
+    return new ol.style.Style({
+      stroke: new ol.style.Stroke({ color: sure ? OBJ_COLOUR : DOT_UNSURE, width: 2, lineDash: [6, 5] }),
+    });
+  }
+
+  function eventStyle() {
+    return new ol.style.Style({
+      image: new ol.style.RegularShape({
+        points: 4, radius: 11, radius2: 0, angle: Math.PI / 4,
+        stroke: new ol.style.Stroke({ color: "#e65100", width: 4 }),
+      }),
+    });
+  }
 
   function register() {
     if (registered) return;
@@ -80,17 +110,30 @@
     const accuracy = new ol.Feature();
     const dot = new ol.Feature();
     const position = new ol.layer.Vector({ source: new ol.source.Vector({ features: [accuracy, dot] }) });
+    const marks = new ol.source.Vector();
+    const marksLayer = new ol.layer.Vector({ source: marks });
 
     const map = new ol.Map({
       target,
-      layers: [new ol.layer.Tile({ source, preload: 1 }), position],
+      layers: [new ol.layer.Tile({ source, preload: 1 }), marksLayer, position],
       view,
-      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }),
+      // The north arrow shows only when the map is turned; it never turns the map back by itself (S5).
+      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }).extend([
+        new ol.control.Rotate({ autoHide: true, resetNorth() {}, tipLabel: "Nord" }),
+      ]),
+      // Turning is done by the car's direction, not by two fingers.
+      interactions: ol.interaction.defaults.defaults({ altShiftDragRotate: false, pinchRotate: false }),
     });
 
     target.__map = map;      // read by tools/s4_browser_check.js only
     const follow = new PKG.Follow();
     let last = null;
+    let headingUp = true;
+    let heading = null;
+
+    function turn() {
+      view.setRotation(headingUp && heading !== null ? -heading * RAD : 0);
+    }
 
     function setFollowing() {
       if (onFollowChange) onFollowChange(follow.following);
@@ -128,6 +171,37 @@
         accuracy.setGeometry(new ol.geom.Circle(xy, Math.max(accuracyM, 1)));
         accuracy.setStyle(s.circle);
         centreOnCar();
+      },
+      // S5. m: {objects: [{at}], event: {xy} | null}; sure: the GPS reading is fresh and accurate.
+      showMeasures(m, sure) {
+        marks.clear();
+        if (!last) return;
+        const features = [];
+        (m.objects || []).forEach((o, k) => {
+          const line = new ol.Feature(new ol.geom.LineString([last.xy, o.at]));
+          line.setStyle(lineStyle(sure));
+          const ring = new ol.Feature(new ol.geom.Point(o.at));
+          ring.setStyle(objectStyle(k + 1, sure));
+          features.push(line, ring);
+        });
+        if (m.event) {
+          const cross = new ol.Feature(new ol.geom.Point(m.event.xy));
+          cross.setStyle(eventStyle());
+          features.push(cross);
+        }
+        marks.addFeatures(features);
+      },
+      // Grid degrees, or null while the direction is not known.
+      setHeading(deg) {
+        heading = deg;
+        turn();
+      },
+      setHeadingUp(on) {
+        headingUp = Boolean(on);
+        turn();
+      },
+      isHeadingUp() {
+        return headingUp;
       },
       markUnsure() {
         dot.setStyle(styles(false).dot);

@@ -15,7 +15,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "pages.yml"
 # Every file that may be published. A new app file is added here on purpose; anything else (a saved track,
 # a screenshot, map tiles, a race package) makes the test fail before it can be committed and published.
 ALLOWED_FILES = {
-    "index.html", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js", "sw.js", "style.css",
+    "index.html", "app.js", "s0lib.js", "pkglib.js", "measure.js", "objreader.js", "map.js", "package-worker.js", "sw.js", "style.css",
     "manifest.webmanifest", "tests.html", "tests.js",
     "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js", "vendor/LICENSE-ol.md", "vendor/LICENSE-proj4.md",
     "vendor/SHA256SUMS", "vendor/README.md",
@@ -97,13 +97,15 @@ def test_vendored_libraries_are_unchanged():
 def test_the_app_loads_only_its_own_and_vendored_scripts():
     html = (IPAD / "index.html").read_text(encoding="utf-8")
     scripts = re.findall(r'<script[^>]*src="([^"]+)"', html)
-    assert scripts == ["vendor/proj4.js", "vendor/ol.js", "s0lib.js", "pkglib.js", "map.js", "app.js"]
+    assert scripts == ["vendor/proj4.js", "vendor/ol.js", "s0lib.js", "pkglib.js", "measure.js", "objreader.js",
+                       "map.js", "app.js"]
     assert "<script>" not in html, "no inline scripts"
 
 
 def test_offline_cache_holds_every_app_file():
     sw = (IPAD / "sw.js").read_text(encoding="utf-8")
-    for name in ("index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js",
+    for name in ("index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "measure.js", "objreader.js", "map.js",
+                 "package-worker.js",
                  "manifest.webmanifest", "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js"):
         assert f'"{name}"' in sw, f"{name} is not in the offline cache"
 

@@ -13,7 +13,7 @@
 // Messages out: {type: "status", current} | {type: "progress", done, total, phase} | {type: "imported", current}
 //               | {type: "deleted"} | {type: "error", code, detail}
 
-importScripts("pkglib.js");
+importScripts("pkglib.js", "measure.js", "objreader.js");
 
 const CHUNK = PKG.PIECE_BYTES;   // S5: one copy step is one checksum piece
 const SPARE = 64 * PKG.MIB;        // room left free besides the package itself
@@ -127,6 +127,7 @@ async function importPackage(file) {
     }
     const pkg = PKG.checkManifest(manifest, scan);
     await checkPieces(scan, readAt, hashes);
+    checkContent(scan, readAt, pkg);
     handle.close();
     handle = null;
 
@@ -179,6 +180,27 @@ async function checkPieces(scan, readAt, hashes) {
     }
   }
   PKG.checkChecksums(doc, covered, computed);
+}
+
+// S5: the intersections and the object index are read through the same checks the map screen uses, so a package
+// whose parts cannot be read is refused at import, not found out while driving (T1, T9).
+function checkContent(scan, readAt, pkg) {
+  const text = (kind) => {
+    const [off, size] = scan.files[kind];
+    return new TextDecoder("utf-8", { fatal: true }).decode(readAt(off, size));
+  };
+  try {
+    if (scan.files.intersections) new MEASURE.Intersections(JSON.parse(text("intersections")), pkg.area);
+    if (scan.files["objects-index"] || scan.files["objects-bin"]) {
+      if (!scan.files["objects-index"] || !scan.files["objects-bin"]) throw new Error("objects: one part missing");
+      const [binAt, binSize] = scan.files["objects-bin"];
+      const meta = OBJREADER.checkMeta(JSON.parse(text("objects-index")), binSize);
+      OBJREADER.checkHeader(readAt(binAt, OBJREADER.HEADER), meta);
+      OBJREADER.readCellTable(readAt(binAt + OBJREADER.HEADER, meta.cols * meta.rows * OBJREADER.CELL), meta);
+    }
+  } catch (err) {
+    throw new PKG.PackageError("BAD_CONTENT", err && err.message);
+  }
 }
 
 async function deletePackage() {

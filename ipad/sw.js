@@ -1,9 +1,9 @@
 "use strict";
 
 // Keeps the app's own files offline. Race packages are stored separately (S4), not in this cache.
-const CACHE = "bilo-observator-app-0.2.0";
+const CACHE = "bilo-observator-app-0.3.0";
 const FILES = [
-  "./", "index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js",
+  "./", "index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "measure.js", "objreader.js", "map.js", "package-worker.js",
   "manifest.webmanifest", "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js",
 ];
 

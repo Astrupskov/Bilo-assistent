@@ -51,6 +51,7 @@
     NO_STORAGE: "Denne iPad kan ikke gemme løbspakken i appen. Opdatér iPadOS, og prøv igen.",
     FAILED: "Løbspakken kunne ikke gemmes.",
     DAMAGED: "Filen er blevet ødelagt undervejs. Kopiér den til iPad'en igen, og prøv igen.",
+    BAD_CONTENT: "Løbspakkens kryds eller kortting kan ikke læses. Lav den igen på pc'en.",
     OLD_PACKAGE: "Løbspakken er lavet med en ældre udgave af pc-programmet. Lav den igen på pc'en.",
   };
 
