@@ -14,7 +14,8 @@
   const C = {
     COURSE_MIN_KMH: 10,     // ASSUMPTION - confirm (S0: course error 6° at 7-18 km/h, unusable below 7)
     MOVE_MIN_KMH: 2,        // below this the car stands still: GPS jitter is not counted as driving
-    GAP_MS: 5000,           // a longer gap between readings (e.g. screen locked) makes the counter unsure (S0: 5 s)
+    GAP_MS: 5000,
+    JUMP_KMH: 250,          // a step faster than this is a GPS jump, not driving: not counted, and seen as a gap           // a longer gap between readings (e.g. screen locked) makes the counter unsure (S0: 5 s)
     PASS_RADIUS_M: 20,      // ASSUMPTION - confirm: an intersection counts when the car comes this close
     PASS_FORGET_M: 40,      // a passed intersection can count again once the car is this far from it
     TURN_DEG: 30,           // overview: a turn is a direction change of more than 30° ...
@@ -29,7 +30,7 @@
     OBJECT_MIN_M: 20,       // product owner, 2026-12-18: nearer points are not shown
     NEVER_TYPES: ["Højdekurve"],   // product owner, 2026-12-18: contours are never used
     BEND_DEG: 30,           // a bend in a line that counts as a landmark (as S3's area corners)
-    ROUND_M: 5,             // distances shown to 5 m (GPS is +-3-6 m, S0)
+    ROUND_M: 1,             // distances shown to 1 m (product owner, 2026-12-18; GPS itself is +-3-6 m, S0)
     MAX_INTERSECTIONS: 2000000,
   };
 
@@ -88,10 +89,14 @@
     return Math.round(m / C.ROUND_M) * C.ROUND_M;
   }
 
+  // Whole numbers with a Danish thousands point: 12345 -> "12.345".
+  function thousands(n) {
+    const s = String(Math.round(n));
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  }
+
   function distText(m) {
-    const r = roundDist(m);
-    if (r < 1000) return `${r} m`;
-    return `${Math.floor(r / 1000)}.${String(r % 1000).padStart(3, "0")} m`;
+    return `${thousands(roundDist(m))} m`;
   }
 
   // ---------- geometry ----------
@@ -434,7 +439,18 @@
         const step = dist(prev.xy, fix.xy);
         const speed = isNum(fix.speed) && fix.speed >= 0 ? fix.speed : step / dt;
         moving = speed * 3.6 >= C.MOVE_MIN_KMH;
-        if (moving) this.s += step;
+        if (step / dt * 3.6 > C.JUMP_KMH) {
+          // The position jumped: start the track again from here, and say the numbers are unsure.
+          this.gapSinceEvent = true;
+          this.headingGap = true;
+          this.track = [];
+          this.candidate = null;
+          this.turnSeenAt = null;
+          this.noTurnBefore = this.s;
+          moving = true;
+        } else if (moving) {
+          this.s += step;
+        }
       }
       this.last = { t: fix.t, xy: fix.xy };
       if (moving) {
@@ -489,7 +505,43 @@
     }
   }
 
+  // ---------- fixed map scales (product owner, 2026-12-18) ----------
+
+  const SCALES = [1000, 2000, 5000, 10000, 20000];
+  const DEFAULT_SCALE = 10000;
+  // Screen points (CSS pixels) per inch: 132 on iPad, iPad Air and iPad Pro (264 pixels per inch, 2 per point);
+  // a web page cannot ask the screen, so the user can correct it with the 20 mm test line.
+  const DEFAULT_PPI = 132;
+  const MM_PER_INCH = 25.4;
+
+  // Metres per screen point that show the map at 1:scale.
+  function resolutionFor(scale, ppi) {
+    return scale * MM_PER_INCH / 1000 / ppi;
+  }
+
+  // Screen points for a line of mm millimetres.
+  function pointsFor(mm, ppi) {
+    return mm / MM_PER_INCH * ppi;
+  }
+
+  // The test line was drawn as 20 mm with ppi; the user measured measuredMm. The ppi that makes it right, or null
+  // for a measurement that cannot be right (outside 10-40 mm).
+  function correctedPpi(ppi, drawnMm, measuredMm) {
+    if (!isNum(measuredMm) || measuredMm < drawnMm / 2 || measuredMm > drawnMm * 2) return null;
+    return ppi * drawnMm / measuredMm;
+  }
+
+  function scaleText(scale) {
+    return `1:${thousands(scale)}`;
+  }
+
+  // "2.345 m · 14 min" since the last time control.
+  function timeControlText(metres, ms) {
+    return `${distText(metres)} · ${Math.max(0, Math.floor(ms / 60000))} min`;
+  }
+
   root.MEASURE = {
+    SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, scaleText, timeControlText,
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
     nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,

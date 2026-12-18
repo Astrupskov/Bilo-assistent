@@ -51,3 +51,10 @@
   can still be shown by a corner 25 m away; a line end where S3 cut the line at a 640 m cell edge is not an end;
   a crossing is named after both lines ("Sti × Vandløb/grøft"); the track line stays on the map after "Stop
   optagelse" until the next recording starts.
+- 2026-12-18 (product owner): the map has fixed scales 1:1.000, 1:2.000, 1:5.000, 1:10.000 and 1:20.000 (buttons in
+  the top bar; no pinch or wheel zoom), true to size on the screen, checked with a 20 mm test line in "Mere";
+  a "Tidskontrol" button restarts metres driven and minutes; distances in whole metres; the 3 points get a ring
+  with the number beside it and a thin line from the car.
+- 2026-12-18 (agent; confirm): 132 screen points per inch is assumed (iPad, iPad Air, iPad Pro) until corrected with
+  the test line; the chosen scale, the correction and the time control are kept on the iPad between app starts;
+  a GPS step faster than 250 km/h is a jump, not driving: it is not counted and makes the counter unsure.

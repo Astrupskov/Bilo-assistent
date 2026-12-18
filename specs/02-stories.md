@@ -723,6 +723,10 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
   places (point objects, area corners, line ends and bends, crossings of two lines), never contours, and never nearer
   than 20 m; the driven track is drawn behind the car while a tour is recorded. Tests: `ipad/tests.html` 63 passed;
   `tools/s5_browser_check.js` passed, with a stream crossing the path, a contour and a tree 14 m away in the demo.
+- Round 2, step 1 (product owner, 2026-12-18; app 0.4.0; plan in the project files, `S5-changes-2-plan.md`): fixed
+  scales 1:1.000-1:20.000 true to size, the 20 mm test line with correction, "Tidskontrol", whole metres, ring marks,
+  GPS jumps not counted. Steps 2 (all map types, S7) and 3 (counter reset by things passed, next 5 junctions, S8) are
+  their own stories. Tests: `ipad/tests.html` 67 passed; both browser checks passed.
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.

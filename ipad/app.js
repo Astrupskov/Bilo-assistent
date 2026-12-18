@@ -5,7 +5,7 @@
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
-const APP_VERSION = "0.3.1";
+const APP_VERSION = "0.4.0";
 
 function $(id) {
   return document.getElementById(id);
@@ -81,6 +81,8 @@ async function openPackage(c) {
     view.destroy();
     view = null;
   }
+  // The new package gets a new tracker that starts at 0 m: keep the time control's metres so far.
+  if (tc) tc = { t0: tc.t0, metres: timeControlMetres(), base: 0 };
   measures = null;
   $("measure").hidden = true;
   current = c;
@@ -90,7 +92,8 @@ async function openPackage(c) {
   const dir = await navigator.storage.getDirectory();
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
-  view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; });
+  view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; },
+    MEASURE.resolutionFor(scale, ppi));
   view.showTrack(trackXy);
   await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
@@ -400,6 +403,90 @@ function showMeasures(r, sure) {
   show("measure-note", notes.join(" "));
   if (view) view.showMeasures({ objects: found, event: st.event }, sure);
 }
+
+// ---------- Fixed scales and the 20 mm test line (product owner, 2026-12-18) ----------
+
+function storedNumber(key, ok, fallback) {
+  const v = Number(localStorage.getItem(key));
+  return ok(v) ? v : fallback;
+}
+
+let scale = storedNumber("bilo-scale", (v) => MEASURE.SCALES.includes(v), MEASURE.DEFAULT_SCALE);
+let ppi = storedNumber("bilo-ppi", (v) => v >= 50 && v <= 500, MEASURE.DEFAULT_PPI);
+
+function applyScale() {
+  for (const b of $("scales").children) b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === scale));
+  $("test-line").style.width = `${MEASURE.pointsFor(20, ppi)}px`;
+  if (view) view.setResolution(MEASURE.resolutionFor(scale, ppi));
+}
+
+for (const s of MEASURE.SCALES) {
+  const b = document.createElement("button");
+  b.textContent = MEASURE.scaleText(s);
+  b.dataset.scale = String(s);
+  b.addEventListener("click", () => {
+    scale = s;
+    localStorage.setItem("bilo-scale", String(s));
+    applyScale();
+  });
+  $("scales").appendChild(b);
+}
+
+$("measured-save").addEventListener("click", () => {
+  const mm = Number(String($("measured").value).replace(",", "."));
+  const next = MEASURE.correctedPpi(ppi, 20, mm);
+  if (next === null) {
+    show("scale-msg", "Skriv det, du målte, i millimeter (mellem 10 og 40).");
+    return;
+  }
+  ppi = next;
+  localStorage.setItem("bilo-ppi", String(ppi));
+  $("measured").value = "";
+  show("scale-msg", "Målestokken er rettet. Mål stregen igen: nu skal den være 20 mm.");
+  applyScale();
+});
+
+$("measured-reset").addEventListener("click", () => {
+  ppi = MEASURE.DEFAULT_PPI;
+  localStorage.removeItem("bilo-ppi");
+  show("scale-msg", "Målestokken er sat som fra start.");
+  applyScale();
+});
+applyScale();
+
+// ---------- Time control (product owner, 2026-12-18) ----------
+// Metres driven and minutes since the last press of "Tidskontrol"; kept if the app is closed and opened again.
+
+let tc = null;           // {t0 (ms), metres (before this app start), base (tracker metres at start or reset)}
+
+function loadTimeControl() {
+  try {
+    const v = JSON.parse(localStorage.getItem("bilo-tidskontrol") || "null");
+    if (v && Number.isFinite(v.t0) && Number.isFinite(v.metres) && v.metres >= 0) tc = { t0: v.t0, metres: v.metres, base: 0 };
+  } catch (err) {
+    tc = null;
+  }
+}
+
+function timeControlMetres() {
+  return tc ? tc.metres + ((measures ? measures.tracker.state().driven : 0) - tc.base) : 0;
+}
+
+function showTimeControl() {
+  show("tc-value", tc ? MEASURE.timeControlText(timeControlMetres(), Date.now() - tc.t0) : "–");
+}
+
+function saveTimeControl() {
+  if (tc) localStorage.setItem("bilo-tidskontrol", JSON.stringify({ t0: tc.t0, metres: timeControlMetres() }));
+}
+
+$("tc-reset").addEventListener("click", () => {
+  tc = { t0: Date.now(), metres: 0, base: measures ? measures.tracker.state().driven : 0 };
+  saveTimeControl();
+  showTimeControl();
+});
+loadTimeControl();
+setInterval(() => { showTimeControl(); saveTimeControl(); }, 1000);
 
 // ---------- Track recorder (from S0) ----------
 

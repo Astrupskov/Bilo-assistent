@@ -165,6 +165,28 @@ function comparePanel(name, p, cp) {
     const [lon, lat] = proj4(PKG.UTM32N, "EPSG:4326", p);
     return { latitude: lat, longitude: lon };
   }, xy);
+  // Scales (round 2): the default is 1:10.000 at 132 points per inch; the test line is 20 mm = 103.9 points.
+  const res = () => page.evaluate(() => document.getElementById("map").__map.getView().getResolution());
+  check("the map starts at 1:10.000", Math.abs((await res()) - 10000 * 0.0254 / 132) < 1e-6, String(await res()));
+  await page.click("#scales button[data-scale='5000']");
+  check("1:5.000 shows 20 mm as 100 m", Math.abs((await res()) * 20 / 25.4 * 132 - 100) < 1e-6, String(await res()));
+  await page.click("#more-open");
+  const lineW = () => page.evaluate(() => document.getElementById("test-line").getBoundingClientRect().width);
+  check("the test line is 20 mm at 132 points per inch", Math.abs((await lineW()) - 103.937) < 0.05, String(await lineW()));
+  await shot(page, "1b-test-line.png");
+  await page.fill("#measured", "16,2");
+  await page.click("#measured-save");
+  check("a measured 16,2 mm corrects the line and the scale",
+    Math.abs((await lineW()) - 128.32) < 0.05 && Math.abs((await res()) - 5000 * 0.0254 / 162.963) < 1e-5,
+    `${await lineW()} ${await res()}`);
+  await page.click("#measured-reset");
+  check("'Som fra start' sets it back", Math.abs((await lineW()) - 103.937) < 0.05);
+  await page.click("#more-close");
+  await page.click("#scales button[data-scale='10000']");
+
+  // Time control at the start of the drive.
+  await page.click("#tc-reset");
+
   // Record the tour: the driven track is drawn behind the car.
   await page.click("#more-open");
   await page.click("#record");
@@ -194,6 +216,14 @@ function comparePanel(name, p, cp) {
     }
   }
   check("both checkpoints reached", cpNext === cps.length);
+  await page.waitForTimeout(1200);
+  const tcText = (await page.textContent("#tc-value")).trim();
+  check("time control: about 850 m driven, 0 min", Math.abs(metres(tcText.split(" · ")[0]) - 850) <= 10 &&
+    tcText.endsWith("· 0 min"), tcText);
+  await page.click("#tc-reset");
+  await page.waitForTimeout(1200);
+  check("'Tidskontrol' starts it again", (await page.textContent("#tc-value")).trim() === "0 m · 0 min",
+    await page.textContent("#tc-value"));
 
   check("there is no button that turns the map", (await page.$("#rotate")) === null);
 

@@ -475,12 +475,38 @@ test("angles: ahead, right, left, behind and across north", () => {
   eq(M().angleText(0.4), "Ligeud");
 });
 
-test("distText rounds to 5 m", () => {
-  eq(M().distText(83), "85 m");
-  eq(M().distText(82.4), "80 m");
-  eq(M().distText(1), "0 m");
-  eq(M().distText(1247.6), "1.250 m");
-  eq(M().distText(1999), "2.000 m");
+test("distText in whole metres with a thousands point", () => {
+  eq(M().distText(83), "83 m");
+  eq(M().distText(82.4), "82 m");
+  eq(M().distText(0.4), "0 m");
+  eq(M().distText(1247.6), "1.248 m");
+  eq(M().distText(12345), "12.345 m");
+});
+
+test("scales: 20 mm on the map at 1:10.000 is 200 m, and 20 mm on the screen", () => {
+  // 1:10.000 at 132 points per inch: 10000 * 0.0254 / 132 m per point.
+  near(M().resolutionFor(10000, 132), 1.92424, 1e-5);
+  const pts = M().pointsFor(20, 132);
+  near(pts, 103.937, 1e-3);                                  // 20 mm = 103.9 points on a 132 ppi screen
+  near(pts * M().resolutionFor(10000, 132), 200, 1e-9);      // ... which is 200 m on the ground at 1:10.000
+  near(M().pointsFor(20, 132) * M().resolutionFor(1000, 132), 20, 1e-9);
+  eq(M().SCALES.join(","), "1000,2000,5000,10000,20000");
+  eq(M().scaleText(20000), "1:20.000");
+  eq(M().scaleText(1000), "1:1.000");
+});
+
+test("scales: the 20 mm test line corrects the screen's points per inch", () => {
+  // Drawn at 132 ppi but measured 16.2 mm (an iPad mini: 163 ppi): 132 * 20 / 16.2 = 162.96.
+  near(M().correctedPpi(132, 20, 16.2), 162.963, 1e-3);
+  eq(M().correctedPpi(132, 20, 20), 132);
+  eq(M().correctedPpi(132, 20, 5), null);
+  eq(M().correctedPpi(132, 20, 45), null);
+  eq(M().correctedPpi(132, 20, NaN), null);
+});
+
+test("time control text", () => {
+  eq(M().timeControlText(2345.4, 14 * 60000 + 59000), "2.345 m · 14 min");
+  eq(M().timeControlText(0, 0), "0 m · 0 min");
 });
 
 test("nearest point on a line: inside a segment and at an end", () => {
@@ -678,6 +704,17 @@ test("counter: standing still with GPS jitter adds nothing", () => {
     t.update({ t: 2000000 + k * 1000, xy: [6 * rnd(), 100 + 6 * rnd()], speed: 0, course: 0, sure: true });
   }
   eq(t.state().driven, before);
+});
+
+test("counter: a GPS jump is not counted as driving and makes the counter unsure", () => {
+  const t = new (M().Tracker)(ix([[0, 50, 4]]));
+  run(t, drive([[0, 0], [0, 200]], 10));
+  const before = t.state().driven;
+  t.update({ t: 1000000 + 21 * 1000, xy: [3000, 200], speed: null, course: null, sure: true });   // 2.8 km in 1 s
+  eq(t.state().driven, before);
+  eq(t.state().sinceSure, false);
+  const st = run(t, drive([[3000, 200], [3000, 300]], 10, { t0: 1000000 + 22 * 1000 }));
+  near(st.driven - before, 100, 1);
 });
 
 test("counter: a gap of more than 5 s makes it unsure until the next intersection", () => {

@@ -118,4 +118,18 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .measure { left: 8px; right: 70px; width: auto; }
 }
 
+/* ---------- S5 round 2: scales, time control ---------- */
+.scales { display: flex; gap: 4px; flex-wrap: wrap; }
+.scales button {
+  min-height: 40px; padding: 0 10px; font-size: 0.95rem; border-radius: 8px;
+  background: transparent; color: #1f3a2e; border: 2px solid #1f3a2e;
+}
+.scales button[aria-pressed="true"] { background: #1f3a2e; color: #fff; }
+.measure .tc { display: flex; align-items: center; gap: 10px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #d8d8d2; }
+.measure .tc .label { font-weight: 600; color: #444; }
+.measure .tc-value { flex: 1; text-align: right; font-size: 1.25rem; font-weight: 700; }
+.measure .tc-button { min-height: 40px; padding: 0 12px; font-size: 0.95rem; }
+.test-line { height: 0; border-top: 3px solid var(--fg); margin: 14px 0; }
+input.mm { font: inherit; width: 5em; min-height: 44px; padding: 0 8px; }
+
 [hidden] { display: none !important; }
