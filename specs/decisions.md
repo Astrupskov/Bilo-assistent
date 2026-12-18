@@ -58,3 +58,5 @@
 - 2026-12-18 (agent; confirm): 132 screen points per inch is assumed (iPad, iPad Air, iPad Pro) until corrected with
   the test line; the chosen scale, the correction and the time control are kept on the iPad between app starts;
   a GPS step faster than 250 km/h is a jump, not driving: it is not counted and makes the counter unsure.
+- 2026-12-19 (product owner): the "since" counter (story S8) starts again only at road junctions and when the car
+  leaves a road; crossing other map lines (paths, streams, hedges) does not reset it, and the turn rule goes away.
