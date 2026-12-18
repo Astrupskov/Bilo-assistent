@@ -11,3 +11,9 @@
 - `prep/requirements.txt` has no pinned versions, so a pip-audit result cannot be repeated (security review of S3).
 - S3: the package's `fetch` refuses a folder with other names than manifest.json and tiles/, so re-running `fetch`
   after `objects` (or S2) is refused (noted by S2 too).
+- S1/S2/S3: `fetch` refuses a package folder that holds other names than `manifest.json` and `tiles/`, and rewrites
+  the manifest from scratch, so running `fetch` again after `intersections` (S2) or the objects (S3) is refused.
+  Fix in one place after S2 and S3 are merged (allow their folders, keep their manifest keys). Noted while building S2.
+- S4: the package's `intersections/roads/` folder (the fetched roads, PC only) is not needed on the iPad. Noted in S2.
+- S5/S6: a roundabout or a dual-carriageway crossing gives several intersections a few metres apart (no merging,
+  product owner 2026-12-10); S5 may want to show them as one. Noted in S2.

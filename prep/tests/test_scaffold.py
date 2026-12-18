@@ -8,7 +8,7 @@ import pytest
 from bilo_observator import cli, orens_link
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "bilo_observator"
-ALLOWED_ORENS = ("orens.fetch", "orens.core", "orens.geo", "orens.limits", "orens.keystore")
+ALLOWED_ORENS = ("orens.fetch", "orens.core", "orens.geo", "orens.limits", "orens.keystore", "orens.vector_store")
 
 
 def test_orens_is_importable_and_has_the_tile_grid():

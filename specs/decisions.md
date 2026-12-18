@@ -22,3 +22,6 @@
   and Spot heights by shape, Building fill with grey buildings), found in blocks of 4 x 4 level-0 tiles; points,
   simplified lines and area corners (turn over 30°) in a fixed binary index with one 640 m cell per level-0 tile and
   one object number across block edges; built on O-Rens `0f9aee8`, like S2.
+- 2026-12-10: S2 plan approved (`specs/02-stories.md`) with one change: nearby junctions are not joined (no 30 m
+  merge); every point where 3 or more roads meet is its own intersection. Roads come from O-Rens's `fetch_vector`
+  in blocks of at most 25 km; prep/ORENS_COMMIT moves to O-Rens master 0f9aee8.
