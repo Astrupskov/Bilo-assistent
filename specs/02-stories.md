@@ -6,7 +6,7 @@
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | merged 2026-12-18, waiting for a trial run |
 | S2 | Road intersections from GeoDanmark | prep | merged 2026-12-18, waiting for a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
-| S4 | Import the package, offline map, GPS position | ipad | accepted and merged 2026-12-18; trial package on the iPad still to come |
+| S4 | Import the package, offline map, GPS position | ipad | done (accepted 2026-12-18; trial package works on the iPad) |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
 
@@ -522,6 +522,10 @@ want tracks.
    as the threat model's review schedule says for S4.
 
 **Status (2026-12-18): accepted by the product owner and merged into `master`; the iPad checklist with a real trial package is still to come.**
+- iPad result (product owner, 2026-12-18): a 10 x 10 km trial package around Lille Skensved works on the iPad.
+  The `.bilo` file is 42 MB, and the import took "a very short time". At the same density a 100 x 100 km package
+  would be about 4 GB: over the 2 GB S0 tested, under the 8 GB limit. A full package will show whether the iPad keeps
+  it (estimate, not measured).
 - Built as planned: `pack` command (`pack.py`), `pkglib.js`, `package-worker.js`, `map.js`, the map screen with the
   "Mere" panel, OpenLayers 10.11.0 and proj4 2.23.0 in `ipad/vendor/` (SHA-256 checked by a test, kept byte for
   byte by `.gitattributes`), follow mode with the 2-minute return, `tools/s4_demo_package.py` and
