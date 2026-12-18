@@ -5,7 +5,7 @@
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.3.1";
 
 function $(id) {
   return document.getElementById(id);
@@ -91,6 +91,7 @@ async function openPackage(c) {
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
   view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; });
+  view.showTrack(trackXy);
   await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
 }
@@ -166,6 +167,7 @@ $("follow").addEventListener("click", () => { if (view) view.followCar(); });
 let lastFix = null;
 let recording = false;
 let track = [];
+let trackXy = [];        // the recorded positions in EPSG:25832, drawn on the map behind the car
 let wakeLock = null;
 
 const GPS_ERRORS = {
@@ -189,6 +191,11 @@ function onPosition(pos) {
     track.push({ t: lastFix.t, lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, speed: lastFix.speed,
       heading: lastFix.heading });
     showTrack();
+    const txy = PKG.toUtm(proj4, c.latitude, c.longitude);
+    if (txy) {
+      trackXy.push(txy);
+      if (view) view.showTrack(trackXy);
+    }
   }
   if (view) {
     const xy = PKG.toUtm(proj4, c.latitude, c.longitude);
@@ -270,7 +277,7 @@ function sliceText(file, part) {
 }
 
 async function openMeasures(c, index, file) {
-  const m = { tracker: null, objects: null, error: false };
+  const m = { tracker: null, objects: null, error: false, landmarks: new Map() };
   let ix = null;
   try {
     if (index.files.intersections) {
@@ -321,11 +328,16 @@ async function nextLookup() {
     if (m.objects) {
       const grid = m.objects.grid();
       for (let round = 0; round < 6; round++) {
-        const r = MEASURE.searchObjects(grid, (i, j) => m.objects.cached(i, j), xy, MEASURE.C.OBJECTS,
-          MEASURE.C.OBJECT_MAX_M);
+        const r = MEASURE.searchObjects(grid, (i, j) => m.landmarks.get(`${i}_${j}`), xy, MEASURE.C.OBJECTS,
+          MEASURE.C.OBJECT_MAX_M, MEASURE.C.OBJECT_MIN_M);
         found = r.objects;
         if (!r.missing.length) break;
-        for (const [i, j] of r.missing) await m.objects.load(i, j);
+        for (const [i, j] of r.missing) {
+          const parts = await m.objects.load(i, j);
+          if (m.landmarks.size >= 200) m.landmarks.delete(m.landmarks.keys().next().value);
+          m.landmarks.set(`${i}_${j}`, MEASURE.landmarks(parts, m.objects.meta.types,
+            OBJREADER.cellSW(m.objects.meta, i, j), grid.cell));
+        }
       }
     }
   } catch (err) {
@@ -373,7 +385,7 @@ function showMeasures(r, sure) {
       li.hidden = true;
       return;
     }
-    const name = m.objects.meta.types[o.type] || "Kortting";
+    const name = MEASURE.landmarkName(o.types, m.objects.meta.types);
     const angle = st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : "–";
     setRow(li, name, angle, MEASURE.distText(o.d));
     li.classList.toggle("angle-unsure", st.headingKnown && !st.headingSure);
@@ -384,7 +396,7 @@ function showMeasures(r, sure) {
   if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
   if (m.error) notes.push("Løbspakkens kryds og kortting kan ikke læses.");
   else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
-  else if (!found.length) notes.push("Ingen kortting inden for 2 km.");
+  else if (!found.length) notes.push("Ingen kortting mellem 20 m og 2 km.");
   show("measure-note", notes.join(" "));
   if (view) view.showMeasures({ objects: found, event: st.event }, sure);
 }
@@ -432,6 +444,8 @@ $("record").addEventListener("click", () => {
   recording = !recording;
   if (recording) {
     track = [];
+    trackXy = [];
+    if (view) view.showTrack(trackXy);
     showTrack();
     show("duration", "–");
     show("gap", "–");

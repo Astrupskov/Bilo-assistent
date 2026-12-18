@@ -61,7 +61,11 @@ async function panel(page) {
     note: document.getElementById("measure-note").textContent,
     unsure: document.getElementById("measure").classList.contains("unsure"),
     rotation: document.getElementById("map").__map.getView().getRotation(),
-    marks: document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures().length,
+    marks: document.getElementById("map").__map.getLayers().item(2).getSource().getFeatures().length,
+    track: (() => {
+      const g = document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures()[0].getGeometry();
+      return g ? g.getCoordinates().length : 0;
+    })(),
   }));
 }
 
@@ -161,6 +165,10 @@ function comparePanel(name, p, cp) {
     const [lon, lat] = proj4(PKG.UTM32N, "EPSG:4326", p);
     return { latitude: lat, longitude: lon };
   }, xy);
+  // Record the tour: the driven track is drawn behind the car.
+  await page.click("#more-open");
+  await page.click("#record");
+  await page.click("#more-close");
   const route = EXPECTED.route;
   const cps = EXPECTED.checkpoints;
   let cpNext = 0;
@@ -179,6 +187,7 @@ function comparePanel(name, p, cp) {
         check(`checkpoint ${cpNext + 1}: the map stays north up`, p.rotation === 0, String(p.rotation));
         check(`checkpoint ${cpNext + 1}: 3 objects and the last ${cp.since_kind} marked on the map`, p.marks === 7,
           String(p.marks));
+        check(`checkpoint ${cpNext + 1}: the driven track is drawn behind the car`, p.track > 10, String(p.track));
         await shot(page, `${cpNext + 2}-checkpoint-${cpNext + 1}.png`);
         cpNext++;
       }

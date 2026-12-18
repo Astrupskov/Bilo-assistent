@@ -719,6 +719,10 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
   the map marks and the note too; a note when the package has no intersections; every object cell is decoded at
   import. Not fixed (parking lot): the panel near or outside the area edge, the message for a damaged manifest.
 - Not verified: real GPS course and speed on the iPad (Chromium gives none), real Kort25 data, real drives.
+- Changes after the first test (product owner, 2026-12-18; app 0.3.1): the nearest points are only recognisable
+  places (point objects, area corners, line ends and bends, crossings of two lines), never contours, and never nearer
+  than 20 m; the driven track is drawn behind the car while a tour is recorded. Tests: `ipad/tests.html` 63 passed;
+  `tools/s5_browser_check.js` passed, with a stream crossing the path, a contour and a tree 14 m away in the demo.
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.

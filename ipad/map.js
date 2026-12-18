@@ -109,12 +109,18 @@
     const accuracy = new ol.Feature();
     const dot = new ol.Feature();
     const position = new ol.layer.Vector({ source: new ol.source.Vector({ features: [accuracy, dot] }) });
+    // The driven track while a tour is recorded (product owner, 2026-12-18): a line that grows behind the car.
+    const trackLine = new ol.Feature();
+    trackLine.setStyle(new ol.style.Style({
+      stroke: new ol.style.Stroke({ color: "rgba(21, 101, 192, 0.75)", width: 5, lineCap: "round", lineJoin: "round" }),
+    }));
+    const trackLayer = new ol.layer.Vector({ source: new ol.source.Vector({ features: [trackLine] }) });
     const marks = new ol.source.Vector();
     const marksLayer = new ol.layer.Vector({ source: marks });
 
     const map = new ol.Map({
       target,
-      layers: [new ol.layer.Tile({ source, preload: 1 }), marksLayer, position],
+      layers: [new ol.layer.Tile({ source, preload: 1 }), trackLayer, marksLayer, position],
       view,
       // The north arrow shows only when the map is turned; it never turns the map back by itself (S5).
       controls: ol.control.defaults.defaults({ attribution: false, rotate: false }),
@@ -184,6 +190,10 @@
         marks.addFeatures(features);
       },
       // Grid degrees, or null while the direction is not known.
+      // xys: the recorded positions in EPSG:25832, oldest first; an empty list removes the line.
+      showTrack(xys) {
+        trackLine.setGeometry(xys.length > 1 ? new ol.geom.LineString(xys) : undefined);
+      },
       markUnsure() {
         dot.setStyle(styles(false).dot);
         accuracy.setStyle(styles(false).circle);

@@ -43,3 +43,11 @@
   intersection counts as that intersection.
 - 2026-12-18: the map never turns; north is always up (product owner, after the S5 build). This replaces the map
   turning in the approved S5 plan; the angles are still relative to the driving direction.
+- 2026-12-18 (product owner, after the first S5 test): the nearest points must be places one can find and identify:
+  a point object, an area corner, a line's end or bend (over 30°), or where two lines cross; never a place in the
+  middle of a line, and contours (Højdekurve) are never used. Points nearer than 20 m to the car are not shown.
+  While a tour is recorded, the driven track is drawn on the map behind the car.
+- 2026-12-18 (agent; confirm): the 20 m limit applies to each point, so a house whose nearest corner is 10 m away
+  can still be shown by a corner 25 m away; a line end where S3 cut the line at a 640 m cell edge is not an end;
+  a crossing is named after both lines ("Sti × Vandløb/grøft"); the track line stays on the map after "Stop
+  optagelse" until the next recording starts.

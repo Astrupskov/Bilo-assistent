@@ -500,38 +500,87 @@ test("partDistance: point, line and area corners", () => {
   near(house.d, Math.hypot(20, 20), 1e-9);
 });
 
-test("nearestObjects: an object in two parts counts once; the right 3 of 10", () => {
-  const parts = [];
-  for (let k = 0; k < 10; k++) parts.push({ object: k, type: 1, shape: M().POINT, xy: [[k * 100 + 50, 0]] });
-  parts.push({ object: 7, type: 1, shape: M().POINT, xy: [[0, 10]] });      // object 7's other part, close by
-  const got = M().nearestObjects(parts, [0, 0], 3);
-  eq(got.map((o) => o.object).join(","), "7,0,1");
-  near(got[0].d, 10, 1e-9);
+const TYPES = ["Trægruppe", "Sti", "Vandløb/grøft", "Højdekurve", "Bygning"];
+const SW0 = [600000, 6200000];
+
+function lm(parts) {
+  return M().landmarks(parts, TYPES, SW0, 640);
+}
+
+function at(list) {
+  return list.map((c) => `${c.key}@${Math.round(c.at[0] - SW0[0])},${Math.round(c.at[1] - SW0[1])}`).sort().join(" ");
+}
+
+const P = (x, y) => [SW0[0] + x, SW0[1] + y];
+
+test("landmarks: points and area corners as they are", () => {
+  const got = lm([
+    { object: 1, type: 0, shape: M().POINT, xy: [P(10, 20)] },
+    { object: 2, type: 4, shape: M().CORNERS, xy: [P(100, 100), P(120, 100), P(120, 130)] },
+  ]);
+  eq(at(got), "o1@10,20 o2@100,100 o2@120,100 o2@120,130");
 });
 
-test("searchObjects: a nearer object in the neighbour cell beats one in the car's own cell", () => {
+test("landmarks: a line gives its ends and bends, never a place in the middle", () => {
+  // A path: straight east, a 90° bend, a 10° wiggle, then on to its end.
+  const got = lm([{ object: 3, type: 1, shape: M().LINE,
+    xy: [P(100, 100), P(200, 100), P(200, 200), P(210, 257), P(220, 300)] }]);
+  eq(at(got), "o3@100,100 o3@200,100 o3@220,300");
+});
+
+test("landmarks: an end where S3 cut the line at a cell edge is no end", () => {
+  const got = lm([{ object: 4, type: 2, shape: M().LINE, xy: [P(0, 300), P(300, 300), P(640, 310)] }]);
+  eq(at(got), "");
+  const got2 = lm([{ object: 4, type: 2, shape: M().LINE, xy: [P(50, 640), P(50, 400)] }]);
+  eq(at(got2), "o4@50,400");
+});
+
+test("landmarks: where two lines cross; contours never count", () => {
+  const got = lm([
+    { object: 5, type: 1, shape: M().LINE, xy: [P(0, 200), P(640, 200)] },            // path, cut at both ends
+    { object: 6, type: 2, shape: M().LINE, xy: [P(300, 0), P(300, 640)] },            // stream, cut at both ends
+    { object: 7, type: 3, shape: M().LINE, xy: [P(100, 100), P(500, 500)] },          // contour: crosses both
+    { object: 8, type: 3, shape: M().POINT, xy: [P(320, 320)] },
+  ]);
+  eq(at(got), "x5_6_600300_6200200@300,200");
+  eq(M().landmarkName(got[0].types, TYPES), "Sti × Vandløb/grøft");
+});
+
+test("nearestLandmarks: one per object, nothing nearer than 20 m, the right 3", () => {
+  const cands = lm([
+    { object: 1, type: 4, shape: M().CORNERS, xy: [P(10, 0), P(30, 0)] },     // a house: 10 m and 30 m corners
+    { object: 2, type: 0, shape: M().POINT, xy: [P(0, 15)] },                 // a tree 15 m away: not shown
+    { object: 3, type: 0, shape: M().POINT, xy: [P(0, 50)] },
+    { object: 4, type: 0, shape: M().POINT, xy: [P(0, 60)] },
+    { object: 5, type: 0, shape: M().POINT, xy: [P(0, 70)] },
+  ]);
+  const got = M().nearestLandmarks(cands, P(0, 0), 3, 20, 2000);
+  eq(got.map((o) => `${o.key}:${Math.round(o.d)}`).join(" "), "o1:30 o3:50 o4:60");
+});
+
+test("searchObjects: a nearer landmark in the neighbour cell beats one in the car's own cell", () => {
   const grid = { origin: [400000, 6420000], cell: 640, col0: 300, row0: 400, cols: 3, rows: 3 };
   // Car in the middle cell (1, 1), 10 m from its east edge.
   const x0 = 400000 + 301 * 640, y1 = 6420000 - 401 * 640;
   const car = [x0 + 630, y1 - 320];
   const cells = {
-    "1_1": [{ object: 1, type: 0, shape: M().POINT, xy: [[x0 + 330, y1 - 320]] }],        // 300 m west
-    "2_1": [{ object: 2, type: 0, shape: M().POINT, xy: [[x0 + 650, y1 - 320]] }],        // 20 m east
+    "1_1": [{ key: "o1", types: [0], at: [x0 + 330, y1 - 320] }],        // 300 m west
+    "2_1": [{ key: "o2", types: [0], at: [x0 + 670, y1 - 320] }],        // 40 m east
   };
-  const r = M().searchObjects(grid, (i, j) => cells[`${i}_${j}`] || [], car, 3, 2000);
-  eq(r.objects[0].object, 2);
-  near(r.objects[0].d, 20, 1e-6);
-  eq(r.objects[1].object, 1);
+  const r = M().searchObjects(grid, (i, j) => cells[`${i}_${j}`] || [], car, 3, 2000, 20);
+  eq(r.objects[0].key, "o2");
+  near(r.objects[0].d, 40, 1e-6);
+  eq(r.objects[1].key, "o1");
   eq(r.missing.length, 0);
-  const r2 = M().searchObjects(grid, (i, j) => (i === 1 && j === 1 ? cells["1_1"] : undefined), car, 3, 2000);
+  const r2 = M().searchObjects(grid, (i, j) => (i === 1 && j === 1 ? cells["1_1"] : undefined), car, 3, 2000, 20);
   eq(r2.missing.length, 8);
 });
 
 test("searchObjects: nothing further than the limit", () => {
   const grid = { origin: [400000, 6420000], cell: 640, col0: 0, row0: 0, cols: 20, rows: 20 };
   const car = [400000 + 5 * 640 + 320, 6420000 - 5 * 640 - 320];
-  const far = [{ object: 1, type: 0, shape: M().POINT, xy: [[car[0] + 2500, car[1]]] }];
-  const r = M().searchObjects(grid, (i, j) => (i === 9 && j === 5 ? far : []), car, 3, 2000);
+  const far = [{ key: "o1", types: [0], at: [car[0] + 2500, car[1]] }];
+  const r = M().searchObjects(grid, (i, j) => (i === 9 && j === 5 ? far : []), car, 3, 2000, 20);
   eq(r.objects.length, 0);
 });
 

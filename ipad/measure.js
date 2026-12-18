@@ -7,8 +7,8 @@
 //    last good direction is kept (S0 results). Without a GPS course, the direction of the last DIR_CHORD_M of track.
 // 2. Metres since the last road intersection (S2 points, passed within PASS_RADIUS_M) or turn (the track's direction
 //    changes by more than TURN_DEG within TURN_WINDOW_M).
-// 3. The 3 nearest map objects (S3 parts): point = centre, line = nearest point on it, area = nearest corner; an
-//    object cut into several parts counts once.
+// 3. The 3 nearest landmarks on the map objects (S3 parts): a point object, an area corner, a line's end or bend,
+//    or where two lines cross; never a contour, never nearer than 20 m; an object counts once.
 
 (function (root) {
   const C = {
@@ -26,6 +26,9 @@
     KEEP_TRACK_M: 300,      // track kept for the turn finder
     OBJECTS: 3,
     OBJECT_MAX_M: 2000,     // objects further away are not looked for
+    OBJECT_MIN_M: 20,       // product owner, 2026-12-18: nearer points are not shown
+    NEVER_TYPES: ["Højdekurve"],   // product owner, 2026-12-18: contours are never used
+    BEND_DEG: 30,           // a bend in a line that counts as a landmark (as S3's area corners)
     ROUND_M: 5,             // distances shown to 5 m (GPS is +-3-6 m, S0)
     MAX_INTERSECTIONS: 2000000,
   };
@@ -123,33 +126,110 @@
     return best;
   }
 
-  // The n nearest different objects among parts: [{object, type, d, at}], nearest first.
-  function nearestObjects(parts, p, n) {
-    const byObject = new Map();
-    for (const part of parts) {
-      const r = partDistance(part, p);
-      if (!r) continue;
-      const old = byObject.get(part.object);
-      if (!old || r.d < old.d) byObject.set(part.object, { object: part.object, type: part.type, d: r.d, at: r.at });
+  // ---------- landmarks: the places on the map objects that can be found and recognised in the terrain ----------
+  //
+  // Product owner, 2026-12-18 (after the first test of S5): the nearest points must be places one can find and
+  // identify outside: a point object (Trægruppe, Kote, Kilde), a corner of an area, the end or a bend of a line, or
+  // where two lines cross. Never a place in the middle of a line, and never a contour (Højdekurve). Points nearer
+  // than MIN_M to the car are not shown.
+
+  // Is the vertex on the edge of its cell? Then it is where S3 cut the line at a cell edge, not a real end.
+  function onCellEdge(q, sw, cell) {
+    const e = 0.05;
+    return q[0] - sw[0] < e || sw[0] + cell - q[0] < e || q[1] - sw[1] < e || sw[1] + cell - q[1] < e;
+  }
+
+  // Where segment a-b crosses segment c-d (not at their ends), or null.
+  function segmentCrossing(a, b, c, d) {
+    const r = [b[0] - a[0], b[1] - a[1]], s = [d[0] - c[0], d[1] - c[1]];
+    const den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-9) return null;
+    const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den;
+    const u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
+    if (t <= 0 || t >= 1 || u <= 0 || u >= 1) return null;
+    return [a[0] + t * r[0], a[1] + t * r[1]];
+  }
+
+  function bbox(v) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const q of v) {
+      x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]);
     }
-    return [...byObject.values()].sort((a, b) => a.d - b.d || a.object - b.object).slice(0, n);
+    return [x0, y0, x1, y1];
+  }
+
+  // The landmarks of one cell's parts. types: the type names (index.json); sw: the cell's south-west corner; cell:
+  // its size in metres. Returns [{key, types: [type, ...], at: [x, y]}]; key is the same for every landmark of one
+  // object ("o<number>"), and "x<a>_<b>" for a crossing of objects a and b.
+  function landmarks(parts, types, sw, cell) {
+    const never = new Set(C.NEVER_TYPES);
+    const out = [];
+    const lines = [];
+    for (const part of parts) {
+      if (never.has(types[part.type])) continue;
+      const v = part.xy;
+      const key = `o${part.object}`;
+      const add = (q) => out.push({ key, types: [part.type], at: [q[0], q[1]] });
+      if (part.shape !== LINE) {
+        for (const q of v) add(q);
+        continue;
+      }
+      if (!onCellEdge(v[0], sw, cell)) add(v[0]);
+      if (!onCellEdge(v[v.length - 1], sw, cell)) add(v[v.length - 1]);
+      for (let k = 1; k + 1 < v.length; k++) {
+        const turn = Math.abs(wrap180(bearing(v[k], v[k + 1]) - bearing(v[k - 1], v[k])));
+        if (turn > C.BEND_DEG) add(v[k]);
+      }
+      lines.push({ part, box: bbox(v) });
+    }
+    // Where two different line objects cross.
+    for (let a = 0; a < lines.length; a++) {
+      for (let b = a + 1; b < lines.length; b++) {
+        const A = lines[a], B = lines[b];
+        if (A.part.object === B.part.object) continue;
+        if (A.box[2] < B.box[0] || B.box[2] < A.box[0] || A.box[3] < B.box[1] || B.box[3] < A.box[1]) continue;
+        const va = A.part.xy, vb = B.part.xy;
+        for (let i = 0; i + 1 < va.length; i++) {
+          for (let j = 0; j + 1 < vb.length; j++) {
+            const q = segmentCrossing(va[i], va[i + 1], vb[j], vb[j + 1]);
+            if (!q) continue;
+            const [lo, hi] = A.part.object < B.part.object ? [A.part, B.part] : [B.part, A.part];
+            out.push({ key: `x${lo.object}_${hi.object}_${Math.round(q[0])}_${Math.round(q[1])}`,
+              types: [lo.type, hi.type], at: q });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  // The n nearest landmarks of different objects, at least minM and at most maxM from p: [{key, types, d, at}].
+  function nearestLandmarks(cands, p, n, minM, maxM) {
+    const byKey = new Map();
+    for (const c of cands) {
+      const d = dist(p, c.at);
+      if (d < minM || d > maxM) continue;
+      const old = byKey.get(c.key);
+      if (!old || d < old.d) byKey.set(c.key, { key: c.key, types: c.types, d, at: c.at });
+    }
+    return [...byKey.values()].sort((a, b) => a.d - b.d || (a.key < b.key ? -1 : 1)).slice(0, n);
   }
 
   // Ring search over the object cells (S3: 640 m, one per level-0 tile). grid: {col0, row0, cols, rows, cell,
-  // origin}. getCell(i, j) gives the cell's parts, or undefined when it is not read yet. Returns
+  // origin}. getCell(i, j) gives the cell's landmarks, or undefined when it is not read yet. Returns
   // {objects, missing}: when missing is not empty, read those cells and search again.
   function cellOf(grid, p) {
     return [Math.floor((p[0] - grid.origin[0]) / grid.cell) - grid.col0,
       Math.floor((grid.origin[1] - p[1]) / grid.cell) - grid.row0];
   }
 
-  function searchObjects(grid, getCell, p, n, maxM) {
+  function searchObjects(grid, getCell, p, n, maxM, minM) {
     const [ci, cj] = cellOf(grid, p);
     // Distance from p to the edges of its own cell (west, east, north, south).
     const x0 = grid.origin[0] + (grid.col0 + ci) * grid.cell;
     const y1 = grid.origin[1] - (grid.row0 + cj) * grid.cell;
     const inner = Math.min(p[0] - x0, x0 + grid.cell - p[0], y1 - p[1], p[1] - (y1 - grid.cell));
-    const parts = [];
+    const cands = [];
     const missing = [];
     let found = [];
     for (let k = 0; ; k++) {
@@ -159,16 +239,21 @@
           if (i < 0 || j < 0 || i >= grid.cols || j >= grid.rows) continue;
           const cell = getCell(i, j);
           if (cell === undefined) missing.push([i, j]);
-          else for (const part of cell) parts.push(part);
+          else for (const c of cell) cands.push(c);
         }
       }
       // Every cell not searched yet is at least this far away.
       const reach = inner + k * grid.cell;
-      found = nearestObjects(parts, p, n).filter((o) => o.d <= maxM);
+      found = nearestLandmarks(cands, p, n, minM || 0, maxM);
       const coversGrid = ci - k <= 0 && cj - k <= 0 && ci + k >= grid.cols - 1 && cj + k >= grid.rows - 1;
       if ((found.length >= n && found[n - 1].d <= reach) || reach >= maxM || coversGrid || k > 64) break;
     }
     return { objects: found, missing };
+  }
+
+  // The name shown for a landmark: the type, or both types where two lines cross ("Sti × Vandløb/grøft").
+  function landmarkName(types, typeNames) {
+    return types.map((t) => typeNames[t] || "Kortting").join(" × ");
   }
 
   // ---------- intersections (S2) ----------
@@ -407,6 +492,7 @@
   root.MEASURE = {
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
-    nearestOnSegment, partDistance, nearestObjects, cellOf, searchObjects, Intersections, Tracker,
+    nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,
+    searchObjects, Intersections, Tracker,
   };
 })(typeof self !== "undefined" ? self : this);
