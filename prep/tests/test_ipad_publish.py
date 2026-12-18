@@ -106,3 +106,9 @@ def test_offline_cache_holds_every_app_file():
     for name in ("index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js",
                  "manifest.webmanifest", "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js"):
         assert f'"{name}"' in sw, f"{name} is not in the offline cache"
+
+
+def test_vendored_files_keep_their_bytes_in_git():
+    """Without this, git turns line endings into CRLF on Windows and the hashes above stop matching."""
+    lines = (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "ipad/vendor/** -text" in lines
