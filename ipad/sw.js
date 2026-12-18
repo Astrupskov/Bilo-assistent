@@ -1,8 +1,11 @@
 "use strict";
 
 // Keeps the app's own files offline. Race packages are stored separately (S4), not in this cache.
-const CACHE = "bilo-observator-app-0.1.0";
-const FILES = ["./", "index.html", "style.css", "app.js", "s0lib.js", "storage-worker.js", "manifest.webmanifest"];
+const CACHE = "bilo-observator-app-0.2.0";
+const FILES = [
+  "./", "index.html", "style.css", "app.js", "s0lib.js", "pkglib.js", "map.js", "package-worker.js",
+  "manifest.webmanifest", "vendor/ol.js", "vendor/ol.css", "vendor/proj4.js",
+];
 
 self.addEventListener("install", (event) => {
   // "reload" skips the browser's HTTP cache, so a new version never stores old files.

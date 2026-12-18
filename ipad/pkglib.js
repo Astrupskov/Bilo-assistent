@@ -1,0 +1,264 @@
+"use strict";
+
+// S4 helpers with no browser access, shared by the page (app.js, map.js) and the package worker (importScripts).
+// Tested by tests.html.
+//
+// A race package arrives as one `.bilo` file: a plain ustar tar written by the PC's `pack` command (prep/pack.py).
+// It is read as a fixed layout only (threat model T1): 512-byte headers with a checksum, fixed names, sizes checked
+// against limits before anything is used, and a cut-off file found before the package is taken into use.
+
+(function (root) {
+  const MIB = 1024 * 1024;
+  const GIB = 1024 * MIB;
+  const BLOCK = 512;
+
+  const LIMITS = {
+    package: 8 * GIB,          // ASSUMPTION - confirm: the same 8 GiB as prep/pack.py
+    tiles: 40000,              // S1's tile limit for one race package
+    manifest: MIB,             // S1's manifest limit
+    tile: 4 * 512 * 512 + MIB, // O-Rens's tile size cap (orens.fetch.wms.tile_max_bytes)
+    "objects-index": MIB,
+    "objects-bin": 500 * MIB,  // S3's hard limit
+    intersections: 64 * MIB,
+  };
+
+  const FIXED_NAMES = {
+    "manifest.json": "manifest",
+    "intersections/intersections.json": "intersections",
+    "objects/index.json": "objects-index",
+    "objects/objects.bin": "objects-bin",
+  };
+  const TILE_NAME = /^tiles\/kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
+
+  // Danish texts for the user, by error code. Plain words, no technical terms (CLAUDE.md).
+  const TEXTS = {
+    NOT_PACKAGE: "Filen er ikke en løbspakke. Vælg den .bilo-fil, som pc'en har lavet.",
+    CUT: "Filen er ikke hel. Kopiér den til iPad'en igen, og prøv igen.",
+    UNKNOWN_PART: "Filen indeholder noget, der ikke hører til en løbspakke. Lav den igen på pc'en.",
+    TOO_BIG: "Løbspakken er for stor til appen.",
+    BAD_DESCRIPTION: "Løbspakkens beskrivelse kan ikke læses. Lav den igen på pc'en.",
+    NOT_FINISHED: "Løbspakken er ikke færdig. Hent kortet færdigt på pc'en, og lav pakken igen.",
+    MISSING_TILES: "Der mangler kort i løbspakken. Lav den igen på pc'en.",
+    NO_SPACE: "Der er ikke plads nok på iPad'en til løbspakken.",
+    NO_STORAGE: "Denne iPad kan ikke gemme løbspakken i appen. Opdatér iPadOS, og prøv igen.",
+    FAILED: "Løbspakken kunne ikke gemmes.",
+  };
+
+  class PackageError extends Error {
+    constructor(code, detail) {
+      super(detail ? `${code}: ${detail}` : code);
+      this.code = code;
+      this.detail = detail || "";
+    }
+  }
+
+  function fail(code, detail) {
+    throw new PackageError(code, detail);
+  }
+
+  function textFor(code) {
+    return TEXTS[code] || TEXTS.FAILED;
+  }
+
+  function isNumber(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  function ascii(bytes, start, length) {
+    let s = "";
+    for (let i = start; i < start + length; i++) {
+      const b = bytes[i];
+      if (b === 0) break;
+      if (b < 0x20 || b > 0x7e) fail("UNKNOWN_PART", "name is not plain text");
+      s += String.fromCharCode(b);
+    }
+    return s;
+  }
+
+  function octal(bytes, start, length) {
+    let s = "";
+    for (let i = start; i < start + length; i++) {
+      const b = bytes[i];
+      if (b === 0 || b === 0x20) {
+        if (s) break;
+        continue;
+      }
+      if (b < 0x30 || b > 0x37) fail("NOT_PACKAGE", "number field is not octal");
+      s += String.fromCharCode(b);
+    }
+    if (!s || s.length > 16) fail("NOT_PACKAGE", "empty or long number field");
+    return parseInt(s, 8);
+  }
+
+  // One 512-byte tar header: null for an end block (all zero), else {name, size}. Only regular files of a ustar
+  // tar with a right checksum are accepted.
+  function readHeader(bytes) {
+    if (!bytes || bytes.length < BLOCK) fail("CUT", "short header");
+    let zero = true;
+    for (let i = 0; i < BLOCK; i++) if (bytes[i] !== 0) { zero = false; break; }
+    if (zero) return null;
+    let sum = 0;
+    for (let i = 0; i < BLOCK; i++) sum += i >= 148 && i < 156 ? 0x20 : bytes[i];
+    const magic = [0x75, 0x73, 0x74, 0x61, 0x72];   // "ustar"
+    if (!magic.every((b, i) => bytes[257 + i] === b)) fail("NOT_PACKAGE", "not a ustar tar");
+    if (octal(bytes, 148, 8) !== sum) fail("NOT_PACKAGE", "header checksum");
+    const type = bytes[156];
+    if (type !== 0 && type !== 0x30) fail("UNKNOWN_PART", "not a regular file");
+    const prefix = ascii(bytes, 345, 155);
+    const name = (prefix ? prefix + "/" : "") + ascii(bytes, 0, 100);
+    return { name, size: octal(bytes, 124, 12) };
+  }
+
+  // What a member is: {kind, key?, level?, col?, row?}. Anything but the fixed names is refused (T1, T2).
+  function classify(name) {
+    if (Object.prototype.hasOwnProperty.call(FIXED_NAMES, name)) return { kind: FIXED_NAMES[name] };
+    const m = TILE_NAME.exec(name);
+    if (!m) fail("UNKNOWN_PART", "unexpected name");
+    const level = Number(m[1]), col = Number(m[2]), row = Number(m[3]);
+    return { kind: "tile", level, col, row, key: tileKey(level, col, row) };
+  }
+
+  function tileKey(level, col, row) {
+    return `${level}_${col}_${row}`;
+  }
+
+  function padded(size) {
+    return Math.ceil(size / BLOCK) * BLOCK;
+  }
+
+  // Reads every header of a tar of `fileSize` bytes through readAt(offset, length) -> Uint8Array (fewer bytes at
+  // the end of the file), and returns where everything is: {files: {kind: [offset, size]}, tiles: {key: [offset,
+  // size]}, tileCount, levels: {level: count}}. A cut-off file, an unknown name, a duplicate or a part over its
+  // limit is refused.
+  function scanTar(readAt, fileSize) {
+    if (!isNumber(fileSize) || fileSize < 2 * BLOCK) fail("NOT_PACKAGE", "too small");
+    if (fileSize > LIMITS.package) fail("TOO_BIG", "package");
+    const files = {};
+    const tiles = {};
+    const levels = {};
+    let tileCount = 0;
+    let offset = 0;
+    for (;;) {
+      if (offset + BLOCK > fileSize) fail("CUT", "no end block");
+      const header = readHeader(readAt(offset, BLOCK));
+      if (header === null) break;
+      const what = classify(header.name);
+      const limit = what.kind === "tile" ? LIMITS.tile : LIMITS[what.kind];
+      if (header.size > limit) fail("TOO_BIG", what.kind);
+      const at = offset + BLOCK;
+      if (at + header.size > fileSize) fail("CUT", "member runs past the end");
+      if (what.kind === "tile") {
+        if (tiles[what.key]) fail("UNKNOWN_PART", "tile twice");
+        if (++tileCount > LIMITS.tiles) fail("TOO_BIG", "tiles");
+        if (header.size === 0) fail("MISSING_TILES", "empty tile");
+        tiles[what.key] = [at, header.size];
+        levels[what.level] = (levels[what.level] || 0) + 1;
+      } else {
+        if (files[what.kind]) fail("UNKNOWN_PART", "part twice");
+        files[what.kind] = [at, header.size];
+      }
+      offset = at + padded(header.size);
+    }
+    if (!files.manifest) fail("BAD_DESCRIPTION", "no manifest");
+    return { files, tiles, tileCount, levels };
+  }
+
+  function finiteList(v, n) {
+    return Array.isArray(v) && v.length === n && v.every(isNumber);
+  }
+
+  // The package manifest (S1's manifest.json, as a parsed object) checked against the tar's contents. Returns what
+  // the app needs: {area, levels (fine to coarse), origin, tilePx, mpp: {level: m}, tiles, created, objects,
+  // intersections}.
+  function checkManifest(m, scan) {
+    if (!m || typeof m !== "object" || Array.isArray(m)) fail("BAD_DESCRIPTION", "not an object");
+    if (m.format !== 1) fail("BAD_DESCRIPTION", "format");
+    if (m.crs !== "EPSG:25832") fail("BAD_DESCRIPTION", "crs");
+    if (m.complete !== true) fail("NOT_FINISHED");
+    const area = m.area;
+    if (!finiteList(area, 4) || !(area[0] < area[2] && area[1] < area[3])) fail("BAD_DESCRIPTION", "area");
+    const levels = m.levels;
+    if (!Array.isArray(levels) || !levels.length || new Set(levels).size !== levels.length ||
+        !levels.every((k) => Number.isInteger(k) && k >= 0 && k <= 5)) fail("BAD_DESCRIPTION", "levels");
+    const grid = m.grid;
+    if (!grid || !finiteList(grid.origin, 2) || grid.tile_px !== 512 || !grid.metres_per_pixel) {
+      fail("BAD_DESCRIPTION", "grid");
+    }
+    const mpp = {};
+    for (const k of levels) {
+      const v = grid.metres_per_pixel[String(k)];
+      if (!isNumber(v) || v <= 0) fail("BAD_DESCRIPTION", "metres per pixel");
+      mpp[k] = v;
+    }
+    const total = m.tiles && m.tiles.total;
+    if (!Number.isInteger(total) || total < 1) fail("BAD_DESCRIPTION", "tile count");
+    if (scan) {
+      if (scan.tileCount !== total) fail("MISSING_TILES", `${scan.tileCount} of ${total}`);
+      for (const k of Object.keys(scan.levels)) if (!(Number(k) in mpp)) fail("UNKNOWN_PART", "tile level");
+    }
+    return {
+      area: area.slice(),
+      levels: levels.slice().sort((a, b) => a - b),
+      origin: grid.origin.slice(),
+      tilePx: 512,
+      mpp,
+      tiles: total,
+      created: typeof m.created === "string" ? m.created.slice(0, 40) : "",
+      objects: Boolean(scan && scan.files["objects-bin"]),
+      intersections: Boolean(scan && scan.files.intersections),
+    };
+  }
+
+  // The map's tile grid: coarse to fine, as OpenLayers wants it (zoom 0 = the coarsest level).
+  function tileGrid(pkg) {
+    const levels = pkg.levels.slice().sort((a, b) => b - a);
+    return { origin: pkg.origin, tileSize: pkg.tilePx, levels, resolutions: levels.map((k) => pkg.mpp[k]) };
+  }
+
+  // [minx, miny, maxx, maxy] of a tile in EPSG:25832 (the same formula as O-Rens's TileKey.bbox).
+  function tileExtent(pkg, level, col, row) {
+    const size = pkg.tilePx * pkg.mpp[level];
+    const x0 = pkg.origin[0] + col * size;
+    const y1 = pkg.origin[1] - row * size;
+    return [x0, y1 - size, x0 + size, y1];
+  }
+
+  // ETRS89 / UTM 32N. The iPad's GPS gives WGS84; the two differ by under 1 m in Denmark, far below GPS accuracy.
+  const UTM32N = "+proj=utm +zone=32 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs +type=crs";
+
+  function toUtm(proj4, lat, lon) {
+    if (!isNumber(lat) || !isNumber(lon)) return null;
+    return proj4("EPSG:4326", UTM32N, [lon, lat]);
+  }
+
+  // Follow mode: the map follows the car until the user moves it by hand, and goes back to following it
+  // FOLLOW_BACK_MS after the last touch (product owner, 2026-12-18).
+  const FOLLOW_BACK_MS = 2 * 60 * 1000;
+
+  class Follow {
+    constructor() {
+      this.following = true;
+      this.lastTouch = null;
+    }
+    touched(now) {
+      this.following = false;
+      this.lastTouch = now;
+    }
+    resume() {
+      this.following = true;
+      this.lastTouch = null;
+    }
+    // True when this call turned following back on.
+    tick(now) {
+      if (this.following || this.lastTouch === null || now - this.lastTouch < FOLLOW_BACK_MS) return false;
+      this.resume();
+      return true;
+    }
+  }
+
+  root.PKG = {
+    MIB, GIB, BLOCK, LIMITS, TEXTS, FOLLOW_BACK_MS, UTM32N,
+    PackageError, textFor, readHeader, classify, tileKey, scanTar, checkManifest, tileGrid, tileExtent, toUtm,
+    Follow,
+  };
+})(typeof self !== "undefined" ? self : this);
