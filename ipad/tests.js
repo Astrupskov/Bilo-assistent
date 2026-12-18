@@ -161,11 +161,21 @@ const MANIFEST = {
   tiles: { total: 2, per_level: { 0: 1, 5: 1 } },
 };
 
+// The first bytes of a PNG of w x h pixels (signature and IHDR), padded with zeros to `size` bytes.
+function png(size, w, h) {
+  const b = new Uint8Array(size);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const dv = new DataView(b.buffer);
+  dv.setUint32(16, w === undefined ? 512 : w);
+  dv.setUint32(20, h === undefined ? 512 : h);
+  return b;
+}
+
 function goodTar(manifest) {
   return makeTar([
     ["manifest.json", JSON.stringify(manifest || MANIFEST)],
-    ["tiles/kort25_L5_7_4.png", new Uint8Array(700)],
-    ["tiles/kort25_L0_461_405.png", new Uint8Array(1300)],
+    ["tiles/kort25_L5_7_4.png", png(700)],
+    ["tiles/kort25_L0_461_405.png", png(1300)],
   ]);
 }
 
@@ -226,9 +236,9 @@ test("scanTar: unknown names, duplicates and empty tiles are refused", () => {
   throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"], ["../x.png", "x"]])));
   throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"], ["manifest.json", "{}"]])));
   throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"],
-    ["tiles/kort25_L0_1_1.png", "a"], ["tiles/kort25_L0_1_1.png", "b"]])));
+    ["tiles/kort25_L0_1_1.png", png(40)], ["tiles/kort25_L0_1_1.png", png(40)]])));
   throwsCode("MISSING_TILES", () => scan(makeTar([["manifest.json", "{}"], ["tiles/kort25_L0_1_1.png", ""]])));
-  throwsCode("BAD_DESCRIPTION", () => scan(makeTar([["tiles/kort25_L0_1_1.png", "a"]])));
+  throwsCode("BAD_DESCRIPTION", () => scan(makeTar([["tiles/kort25_L0_1_1.png", png(40)]])));
 });
 
 test("scanTar: sizes over the limits are refused before use", () => {
@@ -239,6 +249,30 @@ test("scanTar: sizes over the limits are refused before use", () => {
   bytes.set(big, 512);
   throwsCode("TOO_BIG", () => scan(bytes));
   throwsCode("NOT_PACKAGE", () => scan(new Uint8Array(100)));
+});
+
+test("isTilePng: only a 512 x 512 PNG passes", () => {
+  eq(pkg().isTilePng(png(24)), true);
+  eq(pkg().isTilePng(png(24, 30000, 30000)), false);   // a small file that says it is a huge picture
+  eq(pkg().isTilePng(png(24, 512, 1)), false);
+  eq(pkg().isTilePng(new Uint8Array(24)), false);
+  eq(pkg().isTilePng(png(24).subarray(0, 20)), false);
+});
+
+test("scanTar: a tile that is not a 512 x 512 PNG is refused", () => {
+  throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"], ["tiles/kort25_L0_1_1.png", "GIF89a"]])));
+  throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"],
+    ["tiles/kort25_L0_1_1.png", png(100, 30000, 30000)]])));
+});
+
+test("checkManifest: only O-Rens's Kort25 grid inside Denmark is accepted", () => {
+  const s = scan(goodTar());
+  const with_ = (change) => Object.assign(JSON.parse(JSON.stringify(MANIFEST)), change);
+  const grid = (origin, mpp) => ({ grid: { origin, tile_px: 512, metres_per_pixel: mpp } });
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkManifest(with_(grid([400000, 6420001], { 0: 1.25, 5: 40 })), s));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkManifest(with_(grid([400000, 6420000], { 0: 1.25, 5: 20 })), s));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkManifest(with_({ area: [100000, 6156000, 104000, 6160000] }), s));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkManifest(with_({ area: [600000, 6156000, 701000, 6160000] }), s));
 });
 
 test("checkManifest: a good manifest gives the grid", () => {

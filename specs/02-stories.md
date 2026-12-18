@@ -6,7 +6,7 @@
 | S1 | Fetch the map tiles for a 100 x 100 km area into a race package | prep | merged 2026-12-18, waiting for a trial run |
 | S2 | Road intersections from GeoDanmark | prep | merged 2026-12-18, waiting for a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
-| S4 | Import the package, offline map, GPS position | ipad | in progress |
+| S4 | Import the package, offline map, GPS position | ipad | built, waiting for review and the iPad checklist |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | not started |
 | S6 | Test drive and adjustments | both | not started |
 
@@ -520,6 +520,31 @@ want tracks.
    give the Danish message and keep the old package, delete frees the space, reload works offline. Screenshots.
 5. `pytest -q` full quick suite; `security-reviewer` for T1 (iPad import), T5, and a re-run of the earlier checks,
    as the threat model's review schedule says for S4.
+
+**Status (2026-12-18): built, waiting for review and the iPad checklist.**
+- Built as planned: `pack` command (`pack.py`), `pkglib.js`, `package-worker.js`, `map.js`, the map screen with the
+  "Mere" panel, OpenLayers 10.11.0 and proj4 2.23.0 in `ipad/vendor/` (SHA-256 checked by a test, kept byte for
+  byte by `.gitattributes`), follow mode with the 2-minute return, `tools/s4_demo_package.py` and
+  `tools/s4_browser_check.js`. The S0 storage test is removed; the track recorder is in "Mere".
+- Changes from the plan: the pack CLI tests are in `test_s4_pack.py` (no separate `test_s4_cli.py`); the map can
+  always be zoomed out to level 5, also for a small area (the centre stays near the area); the status line says
+  when the car is outside the package's area.
+- Tests: `test_s4_pack.py` (36, with the security fixes), `test_ipad_publish.py` (vendored hashes, script list,
+  offline cache), `ipad/tests.html` 28 passed. Full quick suite: 383 passed, 2 skipped. No slow tests in S4.
+- Browser run (Chromium 1.63 Playwright, `tools/s4_browser_check.js`, 22 checks passed, screenshots in `out/s4/`):
+  import of a 24 x 24 km demo package (2,057 numbered tiles, 22 MB); the GPS dot for Havdrup (55.55 N, 12.10 E)
+  lies in tile L0 461/405 and L1 230/202 at the right spot inside the tile; zoom by hand from level 5 to past
+  level 0; follow button after a touch, following again after 2 minutes (fake clock); stale and inaccurate fixes
+  grey with "Usikker position"; outside the area; a wrong file and a cut-off file refused with the old package
+  kept; a second import leaves one package; offline reload shows the map; delete removes every file; no console
+  or CSP errors.
+- `security-reviewer` (T1, T2, T4, T5, T6, T7, T8, T9): no high findings. Fixed with tests: the demo script only
+  ever remakes `packages/s4-demo`; `pack` gives a readable error for a bad tile count, refuses links, checks every
+  tile is a 512 x 512 PNG under O-Rens's cap and every part is under the iPad's limits; the iPad checks the same
+  PNG header per tile, accepts only O-Rens's Kort25 grid and an area inside Denmark of at most 100 km; worker
+  commands run one at a time; a good import always clears the other slot. Not fixed (parking lot): per-part
+  checksums (needed before S5 uses objects), checking the limits before copying on the iPad.
+- Not verified: anything on the real iPad (Safari, a several-GB file, real GPS) and real Kort25 tiles.
 
 **Checklist for you on the iPad** (the acceptance)
 1. On the PC: run S1's 10 x 10 km trial fetch (if not done yet), then `pack`; report the `.bilo` size.

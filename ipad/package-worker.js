@@ -136,10 +136,10 @@ async function importPackage(file) {
       pkg,
     };
     await writeWhole(dir, CURRENT, JSON.stringify(current));
-    if (old) {
-      await remove(dir, tarName(old.slot));
-      await remove(dir, indexName(old.slot));
-    }
+    // Always clear the other slot, also when an unreadable current.json hid an older package there.
+    const other = slot === "a" ? "b" : "a";
+    await remove(dir, tarName(other));
+    await remove(dir, indexName(other));
     postMessage({ type: "imported", current });
   } catch (err) {
     if (handle) {
@@ -162,8 +162,7 @@ async function deletePackage() {
   postMessage({ type: "deleted" });
 }
 
-onmessage = async (event) => {
-  const m = event.data || {};
+async function run(m) {
   try {
     if (!navigator.storage || !navigator.storage.getDirectory) throw new PKG.PackageError("NO_STORAGE");
     if (m.cmd === "status") await status();
@@ -175,4 +174,11 @@ onmessage = async (event) => {
     if (!known && err && err.name === "NotSupportedError") code = "NO_STORAGE";
     postMessage({ type: "error", cmd: m.cmd, code, detail: known ? err.detail : `${err && err.name}: ${err && err.message}` });
   }
+}
+
+// One command at a time: a second import or a delete waits until the running one is done (they share the slots).
+let queue = Promise.resolve();
+onmessage = (event) => {
+  const m = event.data || {};
+  queue = queue.then(() => run(m));
 };

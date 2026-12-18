@@ -22,6 +22,11 @@
     intersections: 64 * MIB,
   };
 
+  const GRID_ORIGIN = [400000, 6420000];   // orens.fetch.tiles.GRID_ORIGIN
+  const KORT25_MPP = 1.25;                 // level 0; level k is 1.25 m x 2**k
+  const MAX_SIDE_M = 100000;               // S1's largest race area
+  const DENMARK = [440000, 6040000, 900000, 6410000];  // orens.geo.DENMARK_BBOX, as S1 checks the area
+
   const FIXED_NAMES = {
     "manifest.json": "manifest",
     "intersections/intersections.json": "intersections",
@@ -122,6 +127,17 @@
     return `${level}_${col}_${row}`;
   }
 
+  // A tile must start like a 512 x 512 PNG (signature and IHDR), as S1 stored it and prep/pack.py checks it: a
+  // small file that says it is a huge picture never reaches the browser's image decoder (T1).
+  const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  function isTilePng(head) {
+    if (!head || head.length < 24) return false;
+    if (!PNG_HEAD.every((b, i) => head[i] === b)) return false;
+    if (String.fromCharCode(head[12], head[13], head[14], head[15]) !== "IHDR") return false;
+    const dv = new DataView(head.buffer, head.byteOffset, 24);
+    return dv.getUint32(16) === 512 && dv.getUint32(20) === 512;
+  }
+
   function padded(size) {
     return Math.ceil(size / BLOCK) * BLOCK;
   }
@@ -151,6 +167,7 @@
         if (tiles[what.key]) fail("UNKNOWN_PART", "tile twice");
         if (++tileCount > LIMITS.tiles) fail("TOO_BIG", "tiles");
         if (header.size === 0) fail("MISSING_TILES", "empty tile");
+        if (!isTilePng(readAt(at, 24))) fail("UNKNOWN_PART", "tile is not a 512 x 512 PNG");
         tiles[what.key] = [at, header.size];
         levels[what.level] = (levels[what.level] || 0) + 1;
       } else {
@@ -181,15 +198,21 @@
     if (!Array.isArray(levels) || !levels.length || new Set(levels).size !== levels.length ||
         !levels.every((k) => Number.isInteger(k) && k >= 0 && k <= 5)) fail("BAD_DESCRIPTION", "levels");
     const grid = m.grid;
-    if (!grid || !finiteList(grid.origin, 2) || grid.tile_px !== 512 || !grid.metres_per_pixel) {
+    // Only O-Rens's Kort25 grid is accepted (orens.fetch.tiles): another origin or pixel size would put every
+    // tile in the wrong place under the GPS dot without anyone noticing (T9).
+    if (!grid || !finiteList(grid.origin, 2) || grid.origin[0] !== GRID_ORIGIN[0] ||
+        grid.origin[1] !== GRID_ORIGIN[1] || grid.tile_px !== 512 || !grid.metres_per_pixel) {
       fail("BAD_DESCRIPTION", "grid");
     }
     const mpp = {};
     for (const k of levels) {
       const v = grid.metres_per_pixel[String(k)];
-      if (!isNumber(v) || v <= 0) fail("BAD_DESCRIPTION", "metres per pixel");
+      if (v !== KORT25_MPP * 2 ** k) fail("BAD_DESCRIPTION", "metres per pixel");
       mpp[k] = v;
     }
+    const [dminx, dminy, dmaxx, dmaxy] = DENMARK;
+    if (area[0] < dminx || area[1] < dminy || area[2] > dmaxx || area[3] > dmaxy ||
+        area[2] - area[0] > MAX_SIDE_M || area[3] - area[1] > MAX_SIDE_M) fail("BAD_DESCRIPTION", "area");
     const total = m.tiles && m.tiles.total;
     if (!Number.isInteger(total) || total < 1) fail("BAD_DESCRIPTION", "tile count");
     if (scan) {
@@ -258,7 +281,7 @@
 
   root.PKG = {
     MIB, GIB, BLOCK, LIMITS, TEXTS, FOLLOW_BACK_MS, UTM32N,
-    PackageError, textFor, readHeader, classify, tileKey, scanTar, checkManifest, tileGrid, tileExtent, toUtm,
+    PackageError, textFor, readHeader, isTilePng, classify, tileKey, scanTar, checkManifest, tileGrid, tileExtent, toUtm,
     Follow,
   };
 })(typeof self !== "undefined" ? self : this);

@@ -181,3 +181,58 @@ def test_pack_of_an_incomplete_package_gives_exit_code_2(tmp_path, capsys):
 def test_pack_of_a_missing_folder_gives_exit_code_2(tmp_path, capsys):
     code, out = _run(["pack", "--package", str(tmp_path / "nothing")], capsys)
     assert code == 2 and "Error:" in out
+
+
+# ---------- security review of S4 ----------
+
+@pytest.mark.parametrize("tiles", [[1], "x", 5, None, {"total": True}, {"total": "4"}, {"total": 0}])
+def test_a_manifest_without_a_good_tile_count_is_refused(pkg, tiles):
+    m = json.loads((pkg / "manifest.json").read_text(encoding="utf-8"))
+    m["tiles"] = tiles
+    (pkg / "manifest.json").write_text(json.dumps(m), encoding="utf-8")
+    with pytest.raises(pack.PackError, match="tile count"):
+        pack.pack_package(pkg)
+
+
+def test_a_tile_that_is_not_a_png_is_refused(pkg):
+    (pkg / "tiles" / "kort25_L0_300_300.png").write_bytes(b"GIF89a" + bytes(100))
+    with pytest.raises(pack.PackError, match="not a 512 x 512 PNG"):
+        pack.pack_package(pkg)
+
+
+def test_a_png_of_another_size_is_refused(pkg):
+    """A small file that says it is a huge picture (a decompression bomb) never reaches the iPad."""
+    from PIL import Image
+    Image.new("L", (30000, 1)).save(pkg / "tiles" / "kort25_L0_300_300.png")
+    with pytest.raises(pack.PackError, match="not a 512 x 512 PNG"):
+        pack.pack_package(pkg)
+
+
+def test_a_tile_over_the_size_cap_is_refused(pkg, monkeypatch):
+    monkeypatch.setattr(pack, "TILE_MAX_BYTES", 10)
+    with pytest.raises(pack.PackError, match="bytes"):
+        pack.pack_package(pkg)
+
+
+def test_a_part_over_the_ipad_limit_is_refused(pkg, monkeypatch):
+    _add_objects_and_intersections(pkg)
+    monkeypatch.setitem(pack.PART_MAX_BYTES, "objects/objects.bin", 2)
+    with pytest.raises(pack.PackError, match="objects.bin"):
+        pack.pack_package(pkg)
+
+
+def test_more_tiles_than_the_limit_are_refused(pkg, monkeypatch):
+    from bilo_observator import tilegrid
+    monkeypatch.setattr(tilegrid, "MAX_TILES", 3)
+    with pytest.raises(pack.PackError, match="at most 3"):
+        pack.pack_package(pkg)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need extra rights on Windows")
+def test_links_are_not_followed(pkg, tmp_path):
+    secret = tmp_path / "secret.png"
+    secret.write_bytes((pkg / "tiles" / "kort25_L0_300_300.png").read_bytes())
+    (pkg / "tiles" / "kort25_L0_300_300.png").unlink()
+    (pkg / "tiles" / "kort25_L0_300_300.png").symlink_to(secret)
+    with pytest.raises(pack.PackError, match="3 tiles"):
+        pack.pack_package(pkg)

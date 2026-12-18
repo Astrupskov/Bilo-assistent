@@ -64,9 +64,8 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--size-km", type=float, default=4.0)
     p.add_argument("--centre", type=float, nargs=2, default=(695546.0, 6160361.0), metavar=("EAST", "NORTH"))
-    p.add_argument("--out", default=str(ROOT / "packages" / "s4-demo"))
     args = p.parse_args(argv)
-    out = Path(args.out)
+    out = ROOT / "packages" / "s4-demo"     # fixed: the script removes and remakes only this folder
     total = make_demo(out, args.centre, args.size_km)
     from bilo_observator import pack
     s = pack.pack_package(out)

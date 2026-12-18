@@ -21,14 +21,22 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from orens.fetch.tiles import TILE_PX
+from orens.fetch.wms import tile_max_bytes
 from orens.geo import replaced_on_success
 
-from . import package
+from . import package, tilegrid
 
 SUFFIX = ".bilo"
 MAX_BYTES = 8 * 2 ** 30      # ASSUMPTION - confirm: 8 GiB; the iPad checks the same limit when importing
 BLOCK = 512
 RECORD = 20 * BLOCK          # tarfile pads the end of the file to whole records
+
+# The same limits as the iPad's import (ipad/pkglib.js LIMITS), so a package `pack` accepts is never refused there.
+TILE_MAX_BYTES = tile_max_bytes(TILE_PX, TILE_PX)
+PART_MAX_BYTES = {"manifest.json": package.MANIFEST_MAX_BYTES, "intersections/intersections.json": 64 * 2 ** 20,
+                  "objects/index.json": 2 ** 20, "objects/objects.bin": 500 * 2 ** 20}
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 TILE_NAME = re.compile(r"kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png")
 INTERSECTIONS = "intersections/intersections.json"
@@ -49,6 +57,23 @@ class Summary:
     left_out: list = field(default_factory=list)  # parts present but not finished ("objects")
 
 
+def _regular(path):
+    """A regular file that is not a link (a link could pull any file of the PC into the package, T2)."""
+    return path.is_file() and not path.is_symlink()
+
+
+def _check_tile(path, size):
+    """A tile must be a 512 x 512 PNG under O-Rens's size cap, as S1 stored it (T1): read from its first 24 bytes,
+    so a picture that would unpack to something huge never reaches the iPad."""
+    if not 0 < size <= TILE_MAX_BYTES:
+        raise PackError(f"the tile {path.name} has {size:,} bytes (at most {TILE_MAX_BYTES:,}); run `fetch` again")
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if (len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR"
+            or int.from_bytes(head[16:20], "big") != TILE_PX or int.from_bytes(head[20:24], "big") != TILE_PX):
+        raise PackError(f"the tile {path.name} is not a {TILE_PX} x {TILE_PX} PNG; run `fetch` again")
+
+
 def _tile_order(name):
     m = TILE_NAME.fullmatch(name)
     level, col, row = (int(g) for g in m.groups())
@@ -59,11 +84,11 @@ def _members(folder, manifest):
     """(names in tar order, tile count, skipped count, left-out parts)."""
     names = [package.MANIFEST]
     left_out = []
-    if isinstance(manifest.get("intersections"), dict) and (folder / INTERSECTIONS).is_file():
+    if isinstance(manifest.get("intersections"), dict) and _regular(folder / INTERSECTIONS):
         names.append(INTERSECTIONS)
     objects = manifest.get("objects")
     if isinstance(objects, dict):
-        if objects.get("complete") is True and all((folder / n).is_file() for n in OBJECTS):
+        if objects.get("complete") is True and all(_regular(folder / n) for n in OBJECTS):
             names.extend(OBJECTS)
         else:
             left_out.append("objects")
@@ -71,7 +96,7 @@ def _members(folder, manifest):
     tile_dir = folder / package.TILES
     if tile_dir.is_dir():
         for p in tile_dir.iterdir():
-            if p.is_file() and TILE_NAME.fullmatch(p.name):
+            if _regular(p) and TILE_NAME.fullmatch(p.name):
                 tiles.append(p.name)
             else:
                 skipped += 1
@@ -105,12 +130,25 @@ def pack_package(folder, *, clock=time.monotonic):
         raise PackError(str(e)) from None
     if manifest.get("complete") is not True:
         raise PackError(f"the race package {folder} is not complete; run `fetch` again until it finishes")
+    if not _regular(folder / package.MANIFEST):
+        raise PackError(f"the manifest of {folder} is a link, not a file")
     names, tiles, skipped, left_out = _members(folder, manifest)
-    expected = (manifest.get("tiles") or {}).get("total")
+    counts = manifest.get("tiles")
+    expected = counts.get("total") if isinstance(counts, dict) else None
+    if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
+        raise PackError(f"the manifest of {folder} has no tile count; run `fetch` again")
+    if expected > tilegrid.MAX_TILES:
+        raise PackError(f"the race package {folder} has {expected:,} tiles; at most {tilegrid.MAX_TILES:,}")
     if tiles != expected:
         raise PackError(f"the race package {folder} has {tiles:,} tiles, but its manifest says {expected}; "
                         "run `fetch` again")
     sizes = [(folder / n).stat().st_size for n in names]
+    for name, size in zip(names, sizes):
+        if name.startswith(package.TILES + "/"):
+            _check_tile(folder / name, size)
+        elif size > PART_MAX_BYTES[name]:
+            raise PackError(f"{name} in {folder} has {size:,} bytes, more than the iPad app takes "
+                            f"({PART_MAX_BYTES[name]:,})")
     total = _tar_size(sizes)
     if total > MAX_BYTES:
         raise PackError(f"the packed file would be {total / 1e9:,.2f} GB, larger than {MAX_BYTES / 1e9:,.2f} GB "

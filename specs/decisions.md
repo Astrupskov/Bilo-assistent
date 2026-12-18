@@ -29,3 +29,9 @@
 - 2026-12-18: S4 plan approved (`specs/02-stories.md`): the PC packs a race package into one `.bilo` file (plain
   tar, fixed names only) that the iPad imports from Files into its own storage; OpenLayers and proj4 are vendored;
   the map is north up; the map follows the car, and goes back to following it 2 minutes after the last touch.
+- 2026-12-18 (S4, agent; confirm): the iPad accepts only O-Rens's Kort25 grid (origin 400000, 6420000; 1.25 m x
+  2**level) and an area inside Denmark of at most 100 km per side; every tile must be a 512 x 512 PNG (PC and iPad).
+- 2026-12-18 (S4, agent; confirm): GPS positions (WGS84) are converted as if ETRS89; the difference is under 1 m
+  in Denmark. The map can be zoomed out to level 5 even for a small area.
+- 2026-12-18 (S4, agent): Node 22 with Playwright 1.63 is used only by the agent's local check
+  (`tools/s4_browser_check.js`); it is not part of the app or the prep app.
