@@ -361,9 +361,442 @@ test("Follow: the button turns following on at once", () => {
   eq(f.tick(10 ** 9), false);
 });
 
+// ---------- checksums (S5) ----------
+
+const HASH_A = "a".repeat(64);
+const HASH_B = "b".repeat(64);
+
+function sums(covered, pieces, extra) {
+  return Object.assign({ format: 1, algorithm: "SHA-256", piece_bytes: 8 * 1024 * 1024, covered_bytes: covered,
+    pieces }, extra || {});
+}
+
+test("scanTar: checksums.json must be the last part, and its header place is kept", () => {
+  const bytes = makeTar([["manifest.json", "{}"], ["tiles/kort25_L0_1_1.png", png(40)], ["checksums.json", "{}"]]);
+  const s = scan(bytes);
+  eq(s.checksumsAt, 512 + 512 + 512 + 512);
+  eq(s.files.checksums[0], s.checksumsAt + 512);
+  throwsCode("UNKNOWN_PART", () => scan(makeTar([["manifest.json", "{}"], ["checksums.json", "{}"],
+    ["tiles/kort25_L0_1_1.png", png(40)]])));
+  eq(scan(goodTar()).checksumsAt, null);
+});
+
+test("checkChecksums: matching pieces pass", () => {
+  const p = 8 * 1024 * 1024;
+  eq(pkg().checkChecksums(sums(p + 10, [HASH_A, HASH_B]), p + 10, [HASH_A, HASH_B]), true);
+  eq(pkg().checkChecksums(sums(2048, [HASH_A]), 2048, [HASH_A]), true);
+});
+
+test("checkChecksums: a changed piece is DAMAGED", () => {
+  const p = 8 * 1024 * 1024;
+  throwsCode("DAMAGED", () => pkg().checkChecksums(sums(p + 10, [HASH_A, HASH_B]), p + 10, [HASH_A, HASH_A]));
+});
+
+test("checkChecksums: no checksums is OLD_PACKAGE; a wrong layout is BAD_DESCRIPTION", () => {
+  throwsCode("OLD_PACKAGE", () => pkg().checkChecksums(null, null, []));
+  const bad = [
+    sums(2048, [HASH_A], { format: 2 }), sums(2048, [HASH_A], { algorithm: "MD5" }),
+    sums(2048, [HASH_A], { piece_bytes: 4096 }), sums(4096, [HASH_A]), sums(2048, [HASH_A, HASH_B]),
+    sums(2048, ["A".repeat(64)]), sums(2048, ["a".repeat(63)]), sums(2048, "aaa"), [1, 2],
+  ];
+  for (const doc of bad) throwsCode("BAD_DESCRIPTION", () => pkg().checkChecksums(doc, 2048, [HASH_A]));
+});
+
+test("hex gives lowercase hex of bytes", () => {
+  eq(pkg().hex(new Uint8Array([0, 15, 16, 255]).buffer), "000f10ff");
+});
+
 test("textFor gives Danish text for every code, and a general one for others", () => {
   for (const code of Object.keys(pkg().TEXTS)) eq(pkg().textFor(code).length > 10, true);
   eq(pkg().textFor("SOMETHING"), pkg().TEXTS.FAILED);
+});
+
+// ---------- measure.js (S5) ----------
+
+function M() {
+  if (typeof MEASURE === "undefined") throw new Error("measure.js not loaded");
+  return MEASURE;
+}
+
+// Fixes 1 s apart along a polyline at a steady speed (m/s), with the GPS course of each piece (grid degrees).
+function drive(path, speed, opts) {
+  const o = opts || {};
+  const fixes = [];
+  let t = o.t0 || 1000000;
+  let carry = 0;
+  for (let k = 0; k + 1 < path.length; k++) {
+    const a = path[k], b = path[k + 1];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const course = M().bearing(a, b);
+    let d = carry;
+    for (; d < len; d += speed) {
+      const f = d / len;
+      fixes.push({ t, xy: [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])], speed, sure: true,
+        course: o.noCourse ? null : course });
+      t += 1000;
+    }
+    carry = d - len;
+  }
+  const end = path[path.length - 1];
+  fixes.push({ t, xy: end.slice(), speed, sure: true, course: o.noCourse ? null : fixes[fixes.length - 1].course });
+  return fixes;
+}
+
+function run(tracker, fixes) {
+  let st = null;
+  for (const f of fixes) st = tracker.update(f);
+  return st;
+}
+
+function ix(points) {
+  return new (M().Intersections)({ format: 1, crs: "EPSG:25832", count: points.length, points }, null);
+}
+
+test("convergence: grid north against true north at Esbjerg, Havdrup and Rønne (hand-computed, 0.05°)", () => {
+  // gamma = atan(tan(lon - 9°) * sin(lat)), worked out by hand for each place.
+  near(M().convergence(proj4, pkg().UTM32N, 55.47, 8.45), -0.453, 0.05);
+  near(M().convergence(proj4, pkg().UTM32N, 55.55, 12.10), 2.558, 0.05);
+  near(M().convergence(proj4, pkg().UTM32N, 55.10, 14.70), 4.680, 0.05);
+  near(M().gridCourse(90, 2.558), 87.442, 1e-9);
+  near(M().gridCourse(1, 2.5), 358.5, 1e-9);
+});
+
+test("angles: ahead, right, left, behind and across north", () => {
+  const car = [600000, 6200000];
+  const rel = (heading, dx, dy) => M().angleText(M().relative(heading, M().bearing(car, [car[0] + dx, car[1] + dy])));
+  eq(rel(0, 0, 100), "Ligeud");
+  eq(rel(0, 100, 0), "H 90°");
+  eq(rel(0, -100, 0), "V 90°");
+  eq(rel(0, 0, -100), "Bagud");
+  eq(rel(350, 100 * Math.sin(10 * Math.PI / 180), 100 * Math.cos(10 * Math.PI / 180)), "H 20°");
+  eq(rel(10, 100 * Math.sin(-30 * Math.PI / 180), 100 * Math.cos(30 * Math.PI / 180)), "V 40°");
+  eq(rel(90, 0, -100), "H 90°");
+  eq(M().angleText(-179.6), "Bagud");
+  eq(M().angleText(0.4), "Ligeud");
+});
+
+test("distText rounds to 5 m", () => {
+  eq(M().distText(83), "85 m");
+  eq(M().distText(82.4), "80 m");
+  eq(M().distText(1), "0 m");
+  eq(M().distText(1247.6), "1.250 m");
+  eq(M().distText(1999), "2.000 m");
+});
+
+test("nearest point on a line: inside a segment and at an end", () => {
+  const [q, d] = M().nearestOnSegment([5, 3], [0, 0], [10, 0]);
+  eq(q[0], 5); eq(q[1], 0); eq(d, 3);
+  const [q2, d2] = M().nearestOnSegment([13, 4], [0, 0], [10, 0]);
+  eq(q2[0], 10); eq(d2, 5);
+});
+
+test("partDistance: point, line and area corners", () => {
+  const p = [100, 100];
+  eq(M().partDistance({ shape: M().POINT, xy: [[103, 104]] }, p).d, 5);
+  const line = M().partDistance({ shape: M().LINE, xy: [[0, 0], [100, 90], [200, 90]] }, p);
+  eq(line.d, 10); eq(line.at[0], 100); eq(line.at[1], 90);
+  // A building 20 m east: its west wall is 20 m away, but its nearest corner is what counts (decision 2026-11-20).
+  const house = M().partDistance({ shape: M().CORNERS, xy: [[120, 80], [140, 80], [140, 130], [120, 130]] }, p);
+  near(house.d, Math.hypot(20, 20), 1e-9);
+});
+
+test("nearestObjects: an object in two parts counts once; the right 3 of 10", () => {
+  const parts = [];
+  for (let k = 0; k < 10; k++) parts.push({ object: k, type: 1, shape: M().POINT, xy: [[k * 100 + 50, 0]] });
+  parts.push({ object: 7, type: 1, shape: M().POINT, xy: [[0, 10]] });      // object 7's other part, close by
+  const got = M().nearestObjects(parts, [0, 0], 3);
+  eq(got.map((o) => o.object).join(","), "7,0,1");
+  near(got[0].d, 10, 1e-9);
+});
+
+test("searchObjects: a nearer object in the neighbour cell beats one in the car's own cell", () => {
+  const grid = { origin: [400000, 6420000], cell: 640, col0: 300, row0: 400, cols: 3, rows: 3 };
+  // Car in the middle cell (1, 1), 10 m from its east edge.
+  const x0 = 400000 + 301 * 640, y1 = 6420000 - 401 * 640;
+  const car = [x0 + 630, y1 - 320];
+  const cells = {
+    "1_1": [{ object: 1, type: 0, shape: M().POINT, xy: [[x0 + 330, y1 - 320]] }],        // 300 m west
+    "2_1": [{ object: 2, type: 0, shape: M().POINT, xy: [[x0 + 650, y1 - 320]] }],        // 20 m east
+  };
+  const r = M().searchObjects(grid, (i, j) => cells[`${i}_${j}`] || [], car, 3, 2000);
+  eq(r.objects[0].object, 2);
+  near(r.objects[0].d, 20, 1e-6);
+  eq(r.objects[1].object, 1);
+  eq(r.missing.length, 0);
+  const r2 = M().searchObjects(grid, (i, j) => (i === 1 && j === 1 ? cells["1_1"] : undefined), car, 3, 2000);
+  eq(r2.missing.length, 8);
+});
+
+test("searchObjects: nothing further than the limit", () => {
+  const grid = { origin: [400000, 6420000], cell: 640, col0: 0, row0: 0, cols: 20, rows: 20 };
+  const car = [400000 + 5 * 640 + 320, 6420000 - 5 * 640 - 320];
+  const far = [{ object: 1, type: 0, shape: M().POINT, xy: [[car[0] + 2500, car[1]]] }];
+  const r = M().searchObjects(grid, (i, j) => (i === 9 && j === 5 ? far : []), car, 3, 2000);
+  eq(r.objects.length, 0);
+});
+
+test("Intersections: bad files are refused", () => {
+  const bad = (doc) => {
+    try { new (M().Intersections)(doc, [0, 0, 1000, 1000]); } catch (e) { if (e.code === "BAD_INTERSECTIONS") return; throw e; }
+    throw new Error("not refused");
+  };
+  bad(null);
+  bad({ format: 2, crs: "EPSG:25832", count: 0, points: [] });
+  bad({ format: 1, crs: "EPSG:25832", count: 1, points: [[1, 2]] });
+  bad({ format: 1, crs: "EPSG:25832", count: 1, points: [[1, 2, 2]] });
+  bad({ format: 1, crs: "EPSG:25832", count: 1, points: [[1, "2", 3]] });
+  bad({ format: 1, crs: "EPSG:25832", count: 2, points: [[1, 2, 3]] });
+  bad({ format: 1, crs: "EPSG:25832", count: 1, points: [[5000, 2, 3]] });
+  const ok = new (M().Intersections)({ format: 1, crs: "EPSG:25832", count: 1, points: [[500, 500, 4]] }, [0, 0, 1000, 1000]);
+  eq(ok.nearest([510, 500], 20).arms, 4);
+  eq(ok.nearest([530, 500], 20), null);
+});
+
+test("counter: a straight 300 m road with an intersection at 100 m gives 200 m", () => {
+  const t = new (M().Tracker)(ix([[0, 100, 4]]));
+  const st = run(t, drive([[0, 0], [0, 300]], 12));
+  eq(st.sinceKind, "kryds");
+  near(st.since, 200, 3);
+  eq(st.sinceSure, true);
+});
+
+test("counter: a 90° turn starts the counter at the corner (within 10 m)", () => {
+  const t = new (M().Tracker)(null);
+  const st = run(t, drive([[0, 0], [0, 150], [150, 150]], 10));
+  eq(st.sinceKind, "sving");
+  near(st.since, 150, 10);
+  near(st.event.xy[0], 0, 10); near(st.event.xy[1], 150, 10);
+});
+
+test("counter: a slow 90° turn at 6 km/h also counts", () => {
+  const t = new (M().Tracker)(null);
+  const st = run(t, drive([[0, 0], [0, 120], [-120, 120]], 1.7));
+  eq(st.sinceKind, "sving");
+  near(st.since, 120, 10);
+});
+
+test("counter: a gentle 20° bend is no turn", () => {
+  const t = new (M().Tracker)(null);
+  const a = 20 * Math.PI / 180;
+  const st = run(t, drive([[0, 0], [0, 200], [200 * Math.sin(a), 200 + 200 * Math.cos(a)]], 12));
+  eq(st.sinceKind, null);
+  eq(st.since, null);
+});
+
+test("counter: a turn at an intersection counts as the intersection", () => {
+  const t = new (M().Tracker)(ix([[0, 150, 3]]));
+  const st = run(t, drive([[0, 0], [0, 150], [150, 150]], 10));
+  eq(st.sinceKind, "kryds");
+  near(st.since, 150, 3);
+});
+
+test("counter: through a roundabout the counter starts at its last point", () => {
+  // Four junction points on a circle of 15 m; the car goes round the east side and leaves to the north.
+  const t = new (M().Tracker)(ix([[0, 85, 3], [15, 100, 3], [0, 115, 3], [-15, 100, 3]]));
+  const st = run(t, drive([[0, 0], [0, 85], [10.6, 89.4], [15, 100], [10.6, 110.6], [0, 115], [0, 250]], 8));
+  eq(st.sinceKind, "kryds");
+  near(st.since, 135, 5);
+});
+
+function noisy(fixes, metres, seed0) {
+  let seed = seed0 || 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  return fixes.map((f) => Object.assign({}, f, { xy: [f.xy[0] + 2 * metres * rnd(), f.xy[1] + 2 * metres * rnd()] }));
+}
+
+test("counter: GPS noise of ±3 m on a straight 2 km road gives no turn (50 and 20 km/h)", () => {
+  for (const speed of [14, 5.5]) {
+    const t = new (M().Tracker)(null);
+    const st = run(t, noisy(drive([[0, 0], [300, 2000]], speed), 3));
+    eq(st.sinceKind, null);
+  }
+});
+
+test("counter: a 90° turn with ±3 m GPS noise is found within 15 m", () => {
+  const t = new (M().Tracker)(null);
+  const st = run(t, noisy(drive([[0, 0], [0, 200], [200, 200]], 8), 3, 5));
+  eq(st.sinceKind, "sving");
+  near(st.since, 200, 15);
+});
+
+test("counter: standing still with GPS jitter adds nothing", () => {
+  const t = new (M().Tracker)(null);
+  run(t, drive([[0, 0], [0, 100]], 10));
+  const before = t.state().driven;
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let k = 0; k < 60; k++) {
+    t.update({ t: 2000000 + k * 1000, xy: [6 * rnd(), 100 + 6 * rnd()], speed: 0, course: 0, sure: true });
+  }
+  eq(t.state().driven, before);
+});
+
+test("counter: a gap of more than 5 s makes it unsure until the next intersection", () => {
+  const t = new (M().Tracker)(ix([[0, 50, 4], [0, 400, 4]]));
+  run(t, drive([[0, 0], [0, 200]], 10));
+  eq(t.state().sinceSure, true);
+  run(t, drive([[0, 260], [0, 300]], 10, { t0: 1000000 + 30 * 1000 }));
+  eq(t.state().sinceSure, false);
+  const st = run(t, drive([[0, 300], [0, 500]], 10, { t0: 1000000 + 40 * 1000 }));
+  eq(st.sinceSure, true);
+  near(st.since, 100, 3);
+});
+
+test("driving direction: GPS course above 10 km/h, kept below it", () => {
+  const t = new (M().Tracker)(null);
+  t.update({ t: 1000, xy: [0, 0], speed: 15, course: 90, sure: true });
+  t.update({ t: 2000, xy: [15, 0], speed: 15, course: 90, sure: true });
+  eq(t.state().heading, 90);
+  t.update({ t: 3000, xy: [16, 0], speed: 1, course: 180, sure: true });
+  eq(t.state().heading, 90);
+  t.update({ t: 4000, xy: [17, 0], speed: 2.5, course: 180, sure: true });     // 9 km/h
+  eq(t.state().heading, 90);
+  t.update({ t: 5000, xy: [17, -5], speed: 3, course: 180, sure: true });       // 10.8 km/h
+  eq(t.state().heading, 180);
+});
+
+test("driving direction: a kept direction is unsure after a slow turn or a gap (security review H1)", () => {
+  const t = new (M().Tracker)(null);
+  run(t, drive([[0, 0], [0, 200]], 12));
+  eq(t.state().headingSure, true);
+  const st = run(t, drive([[0, 200], [120, 200]], 2, { t0: 2000000 }));        // 7 km/h right turn
+  eq(st.heading, 0);
+  eq(st.headingSure, false);
+  const back = run(t, drive([[120, 200], [400, 200]], 12, { t0: 3000000 }));   // faster again: measured anew
+  eq(back.heading, 90);
+  eq(back.headingSure, true);
+  run(t, drive([[600, 200], [700, 200]], 2, { t0: 3000000 + 60 * 1000 }));      // gap, then slow
+  eq(t.state().headingSure, false);
+});
+
+test("driving direction: no GPS course gives the track's direction", () => {
+  const t = new (M().Tracker)(null);
+  const st = run(t, drive([[0, 0], [100, 100]], 12, { noCourse: true }));
+  near(st.heading, 45, 0.5);
+});
+
+test("driving direction: unknown before the car has moved; unsure fixes are not used", () => {
+  const t = new (M().Tracker)(null);
+  eq(t.update({ t: 1000, xy: [0, 0], speed: 0, course: null, sure: true }).headingKnown, false);
+  t.update({ t: 2000, xy: [0, 50], speed: 20, course: 0, sure: false });
+  eq(t.state().headingKnown, false);
+  eq(t.state().driven, 0);
+});
+
+// ---------- objreader.js (S5) ----------
+
+function R() {
+  if (typeof OBJREADER === "undefined") throw new Error("objreader.js not loaded");
+  return OBJREADER;
+}
+
+// A small objects.bin, written here apart from the reader (the browser run also reads one from S3's Python writer).
+// cells: [[parts of cell 0], [parts of cell 1], ...], a part: [object, type, shape, [[x, y], ...] in decimetres].
+function makeObjects(cols, rows, cells, nObjects, nTypes) {
+  const parts = [], verts = [], table = [];
+  for (const cell of cells) {
+    table.push([parts.length, cell.length]);
+    for (const [object, type, shape, v] of cell) {
+      parts.push([object, type, shape, v.length, verts.length]);
+      for (const xy of v) verts.push(xy);
+    }
+  }
+  const nCells = cols * rows;
+  const size = 32 + nCells * 8 + parts.length * 12 + verts.length * 4;
+  const b = new Uint8Array(size);
+  const dv = new DataView(b.buffer);
+  for (let i = 0; i < 8; i++) b[i] = "BILOOBJ1".charCodeAt(i);
+  [cols, rows, parts.length, verts.length, nObjects, nTypes].forEach((v, k) => dv.setUint32(8 + 4 * k, v, true));
+  table.forEach(([f, c], k) => { dv.setUint32(32 + 8 * k, f, true); dv.setUint32(36 + 8 * k, c, true); });
+  const pAt = 32 + nCells * 8;
+  parts.forEach(([o, t, sh, n, f], k) => {
+    dv.setUint32(pAt + 12 * k, o, true); dv.setUint8(pAt + 12 * k + 4, t); dv.setUint8(pAt + 12 * k + 5, sh);
+    dv.setUint16(pAt + 12 * k + 6, n, true); dv.setUint32(pAt + 12 * k + 8, f, true);
+  });
+  const vAt = pAt + parts.length * 12;
+  verts.forEach(([x, y], k) => { dv.setUint16(vAt + 4 * k, x, true); dv.setUint16(vAt + 4 * k + 2, y, true); });
+  const meta = {
+    format: 1, crs: "EPSG:25832", cell_m: 640, vertex_unit_m: 0.1,
+    grid: { col0: 461, row0: 405, cols, rows, origin: [400000.0, 6420000.0] },
+    types: Array.from({ length: nTypes }, (_, k) => ({ id: k, name: `Type ${k}`, shape: "point" })),
+    counts: { objects: nObjects, parts: parts.length, vertices: verts.length },
+    layout: { header: 32, cell_table: 32, parts: pAt, vertices: vAt }, bytes: size,
+  };
+  return { bytes: b, meta, pAt, vAt };
+}
+
+const OBJ_CELLS = [
+  [[0, 0, 0, [[100, 200]]], [1, 1, 1, [[0, 0], [6400, 6400]]]],
+  [[1, 1, 1, [[0, 0], [10, 6400]]], [2, 2, 2, [[10, 10], [60, 10], [60, 90]]]],
+];
+
+function readAllCells(o) {
+  const meta = R().checkMeta(o.meta, o.bytes.length);
+  R().checkHeader(o.bytes.subarray(0, 32), meta);
+  const table = R().readCellTable(o.bytes.subarray(32, 32 + meta.cols * meta.rows * 8), meta);
+  const out = [];
+  for (let k = 0; k < meta.cols * meta.rows; k++) {
+    const first = table[2 * k], count = table[2 * k + 1];
+    const pb = o.bytes.subarray(meta.partsAt + first * 12, meta.partsAt + (first + count) * 12);
+    const [lo, hi] = R().vertexRange(pb, meta);
+    const vb = o.bytes.subarray(meta.verticesAt + lo * 4, meta.verticesAt + hi * 4);
+    out.push(R().decodeCell(meta, k % meta.cols, Math.floor(k / meta.cols), pb, vb, lo));
+  }
+  return out;
+}
+
+test("objects: written parts read back with metre coordinates", () => {
+  const o = makeObjects(2, 1, OBJ_CELLS, 3, 3);
+  const cells = readAllCells(o);
+  eq(cells[0].length, 2);
+  eq(cells[1].length, 2);
+  // Cell (0, 0) is level-0 tile 461/405: south-west corner 400000 + 461 * 640, 6420000 - 406 * 640.
+  const sw = [695040, 6160160];
+  const p = cells[0][0];
+  eq(p.object, 0); eq(p.shape, 0);
+  near(p.xy[0][0], sw[0] + 10, 1e-6); near(p.xy[0][1], sw[1] + 20, 1e-6);
+  near(cells[0][1].xy[1][0], sw[0] + 640, 1e-6);
+  eq(cells[1][1].xy.length, 3);
+  near(cells[1][1].xy[2][1], sw[1] + 9, 1e-6);
+  near(cells[1][1].xy[0][0], sw[0] + 640 + 1, 1e-6);
+});
+
+test("objects: wrong layout, size, magic and counts are refused", () => {
+  const code = (fn) => {
+    try { fn(); } catch (e) { if (e.code === "BAD_OBJECTS") return; throw e; }
+    throw new Error("not refused");
+  };
+  const o = makeObjects(2, 1, OBJ_CELLS, 3, 3);
+  code(() => R().checkMeta(o.meta, o.bytes.length - 1));                                   // cut off
+  code(() => R().checkMeta(Object.assign({}, o.meta, { format: 2 }), o.bytes.length));
+  code(() => R().checkMeta(Object.assign({}, o.meta, { layout: Object.assign({}, o.meta.layout, { parts: 40 }) }),
+    o.bytes.length));
+  code(() => R().checkMeta(Object.assign({}, o.meta, { grid: Object.assign({}, o.meta.grid, { origin: [0, 0] }) }),
+    o.bytes.length));
+  const meta = R().checkMeta(o.meta, o.bytes.length);
+  const head = o.bytes.slice(0, 32);
+  head[0] = 0x58;
+  code(() => R().checkHeader(head, meta));
+  const head2 = o.bytes.slice(0, 32);
+  head2[24] = 9;                                                                            // objects count
+  code(() => R().checkHeader(head2, meta));
+  const table = o.bytes.slice(32, 48);
+  new DataView(table.buffer).setUint32(12, 50, true);                                     // cell 1: 50 parts
+  code(() => R().readCellTable(table, meta));
+});
+
+test("objects: a broken part or a vertex outside its cell is refused", () => {
+  const code = (cells, nObjects) => {
+    const o = makeObjects(2, 1, cells, nObjects === undefined ? 3 : nObjects, 3);
+    try { readAllCells(o); } catch (e) { if (e.code === "BAD_OBJECTS") return; throw e; }
+    throw new Error("not refused");
+  };
+  code([[[0, 0, 0, [[6401, 0]]]], []]);                         // outside the cell
+  code([[[0, 0, 0, [[1, 1], [2, 2]]]], []]);                     // a point with 2 vertices
+  code([[[0, 0, 1, [[1, 1]]]], []]);                             // a line with 1 vertex
+  code([[[0, 5, 0, [[1, 1]]]], []]);                             // no type 5
+  code([[[0, 0, 3, [[1, 1]]]], []]);                             // no shape 3
+  code([[[7, 0, 0, [[1, 1]]]], []]);                             // object number past the count
 });
 
 const failed = results.filter((r) => !r.ok);

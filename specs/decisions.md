@@ -35,3 +35,11 @@
   in Denmark. The map can be zoomed out to level 5 even for a small area.
 - 2026-12-18 (S4, agent): Node 22 with Playwright 1.63 is used only by the agent's local check
   (`tools/s4_browser_check.js`); it is not part of the app or the prep app.
+- 2026-12-18: S5 plan approved (`specs/02-stories.md`) with map turning: the map turns with the car by default,
+  "Nord op" turns it back; `pack` adds SHA-256 checksums per 8 MiB piece and the iPad refuses a package without them.
+- 2026-12-18 (S5, agent; confirm): the GPS course is turned from true north to the map grid's north (meridian
+  convergence, -1° to +5° in Denmark); a kept direction is shown grey after a slow turn or a GPS gap; distances are
+  rounded to 5 m; the counter shows "Fra kryds" or "Fra sving", whichever came last; a turn within 25 m of a passed
+  intersection counts as that intersection.
+- 2026-12-18: the map never turns; north is always up (product owner, after the S5 build). This replaces the map
+  turning in the approved S5 plan; the angles are still relative to the driving direction.

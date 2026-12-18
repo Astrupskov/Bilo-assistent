@@ -1,0 +1,210 @@
+// S5 local browser check of the measurements (agent's check; needs Node and Playwright, which the cloud session has).
+// Serve ipad/ first:  python -m http.server 8765 --bind 127.0.0.1 --directory ipad
+// Make the demo package: python tools/s5_demo_package.py
+// Run:  node tools/s5_browser_check.js   -> screenshots in out/s5/, one line per check, exit code 1 on a failure.
+"use strict";
+
+const path = require("path");
+const fs = require("fs");
+const { chromium } = require("playwright");
+
+const ROOT = path.resolve(__dirname, "..");
+const OUT = path.join(ROOT, "out", "s5");
+const DEMO = path.join(ROOT, "packages", "s5-demo.bilo");
+const EXPECTED = JSON.parse(fs.readFileSync(path.join(ROOT, "packages", "s5-demo.expected.json"), "utf-8"));
+const URL = "http://127.0.0.1:8765/index.html";
+
+let failures = 0;
+function check(name, ok, detail) {
+  console.log(`${ok ? "OK  " : "FAIL"} ${name}${detail ? " – " + detail : ""}`);
+  if (!ok) failures++;
+}
+
+async function shot(page, name) {
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(OUT, name) });
+}
+
+// The tar members of a .bilo file: [{name, at (header offset), size}].
+function members(buf) {
+  const out = [];
+  for (let at = 0; at + 512 <= buf.length;) {
+    const h = buf.subarray(at, at + 512);
+    if (h.every((b) => b === 0)) break;
+    const name = h.subarray(0, 100).toString("latin1").replace(/\0.*$/s, "");
+    const size = parseInt(h.subarray(124, 136).toString("latin1").replace(/\0.*$/s, "").trim(), 8);
+    out.push({ name, at, size });
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return out;
+}
+
+async function importMsg(page, sel) {
+  return (await page.textContent(sel)).trim();
+}
+
+async function importFile(page, file, sel) {
+  await page.evaluate((s) => { document.querySelector(s).textContent = ""; }, sel);
+  await page.setInputFiles(sel.startsWith("#more") ? "#file-more" : "#file-empty", file);
+  await page.waitForFunction((s) => document.querySelector(s).textContent.length > 0, sel, { timeout: 30000 });
+  return importMsg(page, sel);
+}
+
+async function panel(page) {
+  return page.evaluate(() => ({
+    label: document.getElementById("since-label").textContent,
+    value: document.getElementById("since-value").textContent,
+    rows: [...document.querySelectorAll("#objects li")].filter((li) => !li.hidden).map((li) => ({
+      name: li.querySelector(".name").textContent, angle: li.querySelector(".angle").textContent,
+      dist: li.querySelector(".dist").textContent,
+    })),
+    note: document.getElementById("measure-note").textContent,
+    unsure: document.getElementById("measure").classList.contains("unsure"),
+    rotation: document.getElementById("map").__map.getView().getRotation(),
+    marks: document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures().length,
+  }));
+}
+
+const metres = (text) => Number(text.replace(" m", "").replace(".", ""));
+const degrees = (text) => (text === "Ligeud" ? 0 : text === "Bagud" ? 180 :
+  (text.startsWith("H") ? 1 : -1) * Number(text.slice(2, -1)));
+
+function comparePanel(name, p, cp) {
+  check(`${name}: counter label`, p.label === (cp.since_kind === "kryds" ? "Fra kryds" : "Fra sving"), p.label);
+  check(`${name}: counter within 10 m of ${cp.since_m} m`, Math.abs(metres(p.value) - cp.since_m) <= 10, p.value);
+  check(`${name}: 3 objects shown`, p.rows.length === 3, JSON.stringify(p.rows));
+  cp.objects.forEach((o, k) => {
+    const r = p.rows[k] || { name: "", angle: "", dist: "" };
+    const da = Math.abs(((degrees(r.angle) - o.rel + 540) % 360) - 180);
+    check(`${name}: object ${k + 1} is ${o.name} ${o.angle} · ${Math.round(o.d)} m`,
+      r.name === o.name && da <= 2 && Math.abs(metres(r.dist) - o.d) <= 5, `${r.name} ${r.angle} ${r.dist}`);
+  });
+}
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const demo = fs.readFileSync(DEMO);
+  const list = members(demo);
+  const sums = list.find((m) => m.name === "checksums.json");
+  check("the demo file ends with checksums.json", sums && list[list.length - 1] === sums);
+
+  // A package from before S5 (no checksums), one with a changed byte in a tile and one in objects.bin.
+  const old = Buffer.concat([demo.subarray(0, sums.at), Buffer.alloc(1024)]);
+  const oldFile = path.join(OUT, "old.bilo");
+  fs.writeFileSync(oldFile, old);
+  const tile = list.find((m) => m.name.startsWith("tiles/"));
+  const badTile = Buffer.from(demo);
+  badTile[tile.at + 512 + 200] ^= 1;
+  const badTileFile = path.join(OUT, "bad-tile.bilo");
+  fs.writeFileSync(badTileFile, badTile);
+  const bin = list.find((m) => m.name === "objects/objects.bin");
+  const badBin = Buffer.from(demo);
+  badBin[bin.at + 512 + bin.size - 2] ^= 1;        // a vertex
+  const badBinFile = path.join(OUT, "bad-objects.bilo");
+  fs.writeFileSync(badBinFile, badBin);
+
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: { width: 1024, height: 768 }, permissions: ["geolocation"],
+    geolocation: { latitude: 55.53, longitude: 12.1, accuracy: 5 },
+  });
+  const page = await context.newPage();
+  const problems = [];
+  page.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+  page.on("pageerror", (e) => problems.push(String(e)));
+  page.on("dialog", (d) => d.accept());
+
+  await page.goto(URL);
+  await page.waitForSelector("#empty:not([hidden])");
+
+  const empty = "#empty [data-import-msg]";
+  let msg = await importFile(page, oldFile, empty);
+  check("a package without checksums is refused", msg.includes("ældre udgave"), msg);
+  msg = await importFile(page, badTileFile, empty);
+  check("a changed byte in a tile is found", msg.startsWith("Filen er blevet ødelagt"), msg);
+  msg = await importFile(page, badBinFile, empty);
+  check("a changed byte in objects.bin is found", msg.startsWith("Filen er blevet ødelagt"), msg);
+  await shot(page, "1-damaged-file-refused.png");
+  msg = await importFile(page, DEMO, empty);
+  check("the demo package is imported", msg.includes("hentet"), msg);
+  await page.waitForSelector("#measure:not([hidden])");
+
+  // The app's object reader against S3's Python reader, part by part.
+  const parts = await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    const cur = JSON.parse(await (await (await dir.getFileHandle("current.json")).getFile()).text());
+    const file = await (await dir.getFileHandle(`package-${cur.slot}.tar`)).getFile();
+    const index = JSON.parse(await (await (await dir.getFileHandle(`index-${cur.slot}.json`)).getFile()).text());
+    const readAt = async (o, n) => new Uint8Array(await file.slice(o, o + n).arrayBuffer());
+    const [ia, is] = index.files["objects-index"];
+    const [ba, bs] = index.files["objects-bin"];
+    const r = await OBJREADER.ObjectReader.open(await file.slice(ia, ia + is).text(), readAt, ba, bs);
+    const out = [];
+    for (let j = 0; j < r.meta.rows; j++) {
+      for (let i = 0; i < r.meta.cols; i++) {
+        for (const p of await r.load(i, j)) out.push({ cell: [i, j], object: p.object, type: p.type, shape: p.shape, xy: p.xy });
+      }
+    }
+    return out;
+  });
+  const same = parts.length === EXPECTED.parts.length && parts.every((p, k) => {
+    const q = EXPECTED.parts[k];
+    return p.cell[0] === q.cell[0] && p.cell[1] === q.cell[1] && p.object === q.object && p.type === q.type &&
+      p.shape === q.shape && p.xy.length === q.xy.length &&
+      p.xy.every((v, n) => Math.abs(v[0] - q.xy[n][0]) < 0.01 && Math.abs(v[1] - q.xy[n][1]) < 0.01);
+  });
+  check(`the app reads the same ${EXPECTED.parts.length} object parts as S3's Python reader`, same,
+    `${parts.length} parts`);
+
+  // Drive the route in 10 m steps (Chromium gives no speed or course: the app uses the track's direction).
+  const toLatLon = (xy) => page.evaluate((p) => {
+    const [lon, lat] = proj4(PKG.UTM32N, "EPSG:4326", p);
+    return { latitude: lat, longitude: lon };
+  }, xy);
+  const route = EXPECTED.route;
+  const cps = EXPECTED.checkpoints;
+  let cpNext = 0;
+  for (let k = 0; k + 1 < route.length; k++) {
+    const [a, b] = [route[k], route[k + 1]];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let d = 0; d < len + 0.01; d += 10) {
+      const xy = [a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len];
+      await context.setGeolocation(Object.assign(await toLatLon(xy), { accuracy: 4 }));
+      await page.waitForTimeout(150);
+      const cp = cps[cpNext];
+      if (cp && Math.hypot(xy[0] - cp.at[0], xy[1] - cp.at[1]) < 0.5) {
+        await page.waitForTimeout(600);
+        const p = await panel(page);
+        comparePanel(`checkpoint ${cpNext + 1}`, p, cp);
+        check(`checkpoint ${cpNext + 1}: the map stays north up`, p.rotation === 0, String(p.rotation));
+        check(`checkpoint ${cpNext + 1}: 3 objects and the last ${cp.since_kind} marked on the map`, p.marks === 7,
+          String(p.marks));
+        await shot(page, `${cpNext + 2}-checkpoint-${cpNext + 1}.png`);
+        cpNext++;
+      }
+    }
+  }
+  check("both checkpoints reached", cpNext === cps.length);
+
+  check("there is no button that turns the map", (await page.$("#rotate")) === null);
+
+  // An inaccurate reading greys the numbers (T9).
+  await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 45 }));
+  await page.waitForTimeout(800);
+  let p = await panel(page);
+  check("an unsure position greys the measurements", p.unsure && p.note.includes("Usikker position"), p.note);
+  await shot(page, "5-unsure.png");
+
+  // Portrait iPad.
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 4 }));
+  await page.waitForTimeout(800);
+  await shot(page, "6-portrait.png");
+
+  const real = problems.filter((x) => !x.includes("ol.js.map"));
+  check("no errors in the console (CSP or script)", real.length === 0, real.join(" | "));
+  await browser.close();
+  for (const f of [oldFile, badTileFile, badBinFile]) fs.unlinkSync(f);
+  console.log(failures ? `${failures} checks FAILED` : "All checks passed");
+  process.exit(failures ? 1 : 0);
+})();

@@ -88,4 +88,34 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 }
 .busy-box { background: var(--bg); padding: 20px 24px; border-radius: 12px; width: min(420px, 90%); }
 .busy-box progress { width: 100%; height: 18px; }
+/* ---------- S5: measurements ---------- */
+.measure {
+  position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 4;
+  width: min(460px, calc(100% - 90px)); padding: 10px 14px;
+  background: rgba(247, 247, 244, 0.94); color: #1b1b1b; border-radius: 12px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums;
+}
+.measure .since { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.measure .since .label { font-weight: 600; color: #444; }
+.measure .since .value { font-size: 2.6rem; font-weight: 700; line-height: 1.1; }
+.measure .objects { margin: 6px 0 0; padding: 0; list-style: none; counter-reset: obj; }
+.measure .objects li {
+  display: grid; grid-template-columns: 1.5em 1fr 4.6em 4.8em; gap: 6px; align-items: baseline;
+  padding: 4px 0; border-top: 1px solid #d8d8d2; font-size: 1.15rem; counter-increment: obj;
+}
+.measure .objects li::before {
+  content: counter(obj); display: inline-block; width: 1.4em; height: 1.4em; line-height: 1.4em;
+  border-radius: 50%; background: #c2185b; color: #fff; text-align: center; font-size: 0.85rem; font-weight: 700;
+}
+.measure .objects .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.measure .objects .angle, .measure .objects .dist { text-align: right; font-weight: 700; }
+.measure .note { margin: 4px 0 0; color: #444; font-size: 0.95rem; }
+.measure .note:empty { display: none; }
+.measure.unsure .value, .measure.unsure .angle, .measure.unsure .dist { color: #9a9a9a; }
+.measure .since-unsure .value { color: #9a9a9a; }
+.measure .objects li.angle-unsure .angle { color: #9a9a9a; }
+@media (max-width: 600px) and (orientation: portrait) {
+  .measure { left: 8px; right: 70px; width: auto; }
+}
+
 [hidden] { display: none !important; }

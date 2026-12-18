@@ -20,7 +20,9 @@
     "objects-index": MIB,
     "objects-bin": 500 * MIB,  // S3's hard limit
     intersections: 64 * MIB,
+    checksums: MIB,            // S5: prep/pack.py PART_MAX_BYTES["checksums.json"]
   };
+  const PIECE_BYTES = 8 * MIB; // S5: prep/pack.py PIECE_BYTES; the worker copies in pieces of this size
 
   const GRID_ORIGIN = [400000, 6420000];   // orens.fetch.tiles.GRID_ORIGIN
   const KORT25_MPP = 1.25;                 // level 0; level k is 1.25 m x 2**k
@@ -32,6 +34,7 @@
     "intersections/intersections.json": "intersections",
     "objects/index.json": "objects-index",
     "objects/objects.bin": "objects-bin",
+    "checksums.json": "checksums",
   };
   const TILE_NAME = /^tiles\/kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
 
@@ -47,6 +50,9 @@
     NO_SPACE: "Der er ikke plads nok på iPad'en til løbspakken.",
     NO_STORAGE: "Denne iPad kan ikke gemme løbspakken i appen. Opdatér iPadOS, og prøv igen.",
     FAILED: "Løbspakken kunne ikke gemmes.",
+    DAMAGED: "Filen er blevet ødelagt undervejs. Kopiér den til iPad'en igen, og prøv igen.",
+    BAD_CONTENT: "Løbspakkens kryds eller kortting kan ikke læses. Lav den igen på pc'en.",
+    OLD_PACKAGE: "Løbspakken er lavet med en ældre udgave af pc-programmet. Lav den igen på pc'en.",
   };
 
   class PackageError extends Error {
@@ -154,10 +160,13 @@
     const levels = {};
     let tileCount = 0;
     let offset = 0;
+    let checksumsAt = null;
     for (;;) {
       if (offset + BLOCK > fileSize) fail("CUT", "no end block");
       const header = readHeader(readAt(offset, BLOCK));
       if (header === null) break;
+      // S5: the checksums cover every byte before their own header, so nothing may come after them.
+      if (checksumsAt !== null) fail("UNKNOWN_PART", "a part after the checksums");
       const what = classify(header.name);
       const limit = what.kind === "tile" ? LIMITS.tile : LIMITS[what.kind];
       if (header.size > limit) fail("TOO_BIG", what.kind);
@@ -173,11 +182,12 @@
       } else {
         if (files[what.kind]) fail("UNKNOWN_PART", "part twice");
         files[what.kind] = [at, header.size];
+        if (what.kind === "checksums") checksumsAt = offset;
       }
       offset = at + padded(header.size);
     }
     if (!files.manifest) fail("BAD_DESCRIPTION", "no manifest");
-    return { files, tiles, tileCount, levels };
+    return { files, tiles, tileCount, levels, checksumsAt };
   }
 
   function finiteList(v, n) {
@@ -232,6 +242,29 @@
     };
   }
 
+  // S5: the checksums written last by prep/pack.py (a SHA-256 per 8 MiB piece of the file before them) checked
+  // against the hashes the worker computed (lowercase hex, one per piece). doc: the parsed checksums.json or null;
+  // covered: scanTar's checksumsAt. True, or a PackageError.
+  function checkChecksums(doc, covered, computed) {
+    if (doc === null || doc === undefined || covered === null) fail("OLD_PACKAGE");
+    if (typeof doc !== "object" || Array.isArray(doc) || doc.format !== 1 || doc.algorithm !== "SHA-256" ||
+        doc.piece_bytes !== PIECE_BYTES || doc.covered_bytes !== covered || !Array.isArray(doc.pieces) ||
+        doc.pieces.length !== Math.ceil(covered / PIECE_BYTES) ||
+        !doc.pieces.every((h) => typeof h === "string" && /^[0-9a-f]{64}$/.test(h))) {
+      fail("BAD_DESCRIPTION", "checksums");
+    }
+    if (computed.length !== doc.pieces.length) fail("DAMAGED", "piece count");
+    for (let i = 0; i < computed.length; i++) if (computed[i] !== doc.pieces[i]) fail("DAMAGED", `piece ${i}`);
+    return true;
+  }
+
+  function hex(buffer) {
+    const b = new Uint8Array(buffer);
+    let s = "";
+    for (let i = 0; i < b.length; i++) s += b[i].toString(16).padStart(2, "0");
+    return s;
+  }
+
   // The map's tile grid: coarse to fine, as OpenLayers wants it (zoom 0 = the coarsest level).
   function tileGrid(pkg) {
     const levels = pkg.levels.slice().sort((a, b) => b - a);
@@ -280,7 +313,7 @@
   }
 
   root.PKG = {
-    MIB, GIB, BLOCK, LIMITS, TEXTS, FOLLOW_BACK_MS, UTM32N,
+    MIB, GIB, BLOCK, LIMITS, TEXTS, PIECE_BYTES, checkChecksums, hex, FOLLOW_BACK_MS, UTM32N,
     PackageError, textFor, readHeader, isTilePng, classify, tileKey, scanTar, checkManifest, tileGrid, tileExtent, toUtm,
     Follow,
   };

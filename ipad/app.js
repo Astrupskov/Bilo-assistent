@@ -2,8 +2,10 @@
 
 // S4: the map screen. Imports a race package (.bilo) into the app's storage, shows the offline Kort25 map and the
 // car's GPS position, keeps the screen on, and keeps S0's track recorder in the "Mere" panel.
+// S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
+// distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 
 function $(id) {
   return document.getElementById(id);
@@ -79,6 +81,8 @@ async function openPackage(c) {
     view.destroy();
     view = null;
   }
+  measures = null;
+  $("measure").hidden = true;
   current = c;
   showPackageFacts();
   $("empty").hidden = Boolean(c);
@@ -87,6 +91,7 @@ async function openPackage(c) {
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
   view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; });
+  await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
 }
 
@@ -187,7 +192,11 @@ function onPosition(pos) {
   }
   if (view) {
     const xy = PKG.toUtm(proj4, c.latitude, c.longitude);
-    if (xy) view.showPosition(xy, c.accuracy, S0.fixIsSure(Date.now() - pos.timestamp, c.accuracy));
+    const sure = S0.fixIsSure(Date.now() - pos.timestamp, c.accuracy);
+    if (xy) {
+      view.showPosition(xy, c.accuracy, sure);
+      measure(pos, xy, sure);
+    }
   }
   refreshAge();
 }
@@ -217,6 +226,8 @@ function refreshAge() {
   el.textContent = text;
   el.className = sure ? "gps-status" : "gps-status unsure";
   if (view && !sure) view.markUnsure();
+  // A reading that turns stale greys the numbers, the map marks and the note at once (security review L1).
+  if (measures && lastMeasure && lastMeasure.sure !== sure) showMeasures(lastMeasure.r, sure);
 }
 setInterval(refreshAge, 1000);
 
@@ -246,6 +257,137 @@ keepScreenOn();
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") keepScreenOn();
 });
+
+// ---------- Measurements (S5) ----------
+
+let measures = null;     // {tracker, objects (OBJREADER.ObjectReader or null), types, error}
+let measureBusy = false;
+let measurePending = null;
+let lastMeasure = null;  // {r, sure}: the last shown result, shown again when the reading turns stale
+
+function sliceText(file, part) {
+  return file.slice(part[0], part[0] + part[1]).text();
+}
+
+async function openMeasures(c, index, file) {
+  const m = { tracker: null, objects: null, error: false };
+  let ix = null;
+  try {
+    if (index.files.intersections) {
+      ix = new MEASURE.Intersections(JSON.parse(await sliceText(file, index.files.intersections)), c.pkg.area);
+    }
+    if (index.files["objects-index"] && index.files["objects-bin"]) {
+      const readAt = async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
+      const [binAt, binSize] = index.files["objects-bin"];
+      m.objects = await OBJREADER.ObjectReader.open(await sliceText(file, index.files["objects-index"]), readAt,
+        binAt, binSize);
+    }
+  } catch (err) {
+    // The import checked these parts; this only happens if the stored file was changed afterwards.
+    m.error = true;
+    ix = null;
+    m.objects = null;
+  }
+  m.hasIntersections = Boolean(ix);
+  m.tracker = new MEASURE.Tracker(ix);
+  measures = m;
+  $("measure").hidden = false;
+  showMeasures(null, false);
+}
+
+// One GPS reading: update the counter and direction now, then look up the nearest objects (reading cells from the
+// stored package when needed). Readings that arrive during a lookup replace each other; the newest is used next.
+function measure(pos, xy, sure) {
+  if (!measures) return;
+  const c = pos.coords;
+  let course = null;
+  if (typeof c.heading === "number" && Number.isFinite(c.heading)) {
+    course = MEASURE.gridCourse(c.heading, MEASURE.convergence(proj4, PKG.UTM32N, c.latitude, c.longitude));
+  }
+  const speed = typeof c.speed === "number" && Number.isFinite(c.speed) ? c.speed : null;
+  const st = measures.tracker.update({ t: pos.timestamp, xy, speed, course, sure });
+  measurePending = { xy, sure, st };
+  if (!measureBusy) nextLookup();
+}
+
+async function nextLookup() {
+  const m = measures;
+  if (!m || !measurePending) return;
+  const { xy, sure, st } = measurePending;
+  measurePending = null;
+  measureBusy = true;
+  let found = [];
+  try {
+    if (m.objects) {
+      const grid = m.objects.grid();
+      for (let round = 0; round < 6; round++) {
+        const r = MEASURE.searchObjects(grid, (i, j) => m.objects.cached(i, j), xy, MEASURE.C.OBJECTS,
+          MEASURE.C.OBJECT_MAX_M);
+        found = r.objects;
+        if (!r.missing.length) break;
+        for (const [i, j] of r.missing) await m.objects.load(i, j);
+      }
+    }
+  } catch (err) {
+    m.error = true;
+    m.objects = null;
+    found = [];
+  }
+  measureBusy = false;
+  if (m !== measures) return;
+  showMeasures({ xy, st, found }, sure);
+  if (measurePending) nextLookup();
+}
+
+function setRow(li, name, angle, distance) {
+  li.hidden = false;
+  li.querySelector(".name").textContent = name;
+  li.querySelector(".angle").textContent = angle;
+  li.querySelector(".dist").textContent = distance;
+}
+
+function showMeasures(r, sure) {
+  const m = measures;
+  if (!m) return;
+  const box = $("measure");
+  box.classList.toggle("unsure", !sure);
+  lastMeasure = r ? { r, sure } : null;
+  const rows = box.querySelectorAll("#objects li");
+  const notes = [];
+  if (!r) {
+    show("since-label", m.hasIntersections ? "Fra kryds" : "Fra sving");
+    show("since-value", "–");
+    for (const li of rows) li.hidden = true;
+    show("measure-note", m.error ? "Løbspakkens kryds og kortting kan ikke læses." : "Venter på GPS ...");
+    return;
+  }
+  const { xy, st, found } = r;
+  show("since-label", st.sinceKind === "sving" ? "Fra sving" : st.sinceKind === "kryds" ? "Fra kryds"
+    : m.hasIntersections ? "Fra kryds" : "Fra sving");
+  show("since-value", st.since === null ? "–" : MEASURE.distText(st.since));
+  box.querySelector(".since").classList.toggle("since-unsure", st.since !== null && !st.sinceSure);
+  if (st.since !== null && !st.sinceSure) notes.push("Afstanden er usikker: GPS'en var væk et øjeblik.");
+  rows.forEach((li, k) => {
+    const o = found[k];
+    if (!o) {
+      li.hidden = true;
+      return;
+    }
+    const name = m.objects.meta.types[o.type] || "Kortting";
+    const angle = st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : "–";
+    setRow(li, name, angle, MEASURE.distText(o.d));
+    li.classList.toggle("angle-unsure", st.headingKnown && !st.headingSure);
+  });
+  if (!sure) notes.unshift("Usikker position");
+  if (!st.headingKnown) notes.push("Kør for at finde retningen.");
+  else if (!st.headingSure) notes.push("Retningen er usikker: kør lidt hurtigere.");
+  if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
+  if (m.error) notes.push("Løbspakkens kryds og kortting kan ikke læses.");
+  else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
+  else if (!found.length) notes.push("Ingen kortting inden for 2 km.");
+  show("measure-note", notes.join(" "));
+  if (view) view.showMeasures({ objects: found, event: st.event }, sure);
+}
 
 // ---------- Track recorder (from S0) ----------
 

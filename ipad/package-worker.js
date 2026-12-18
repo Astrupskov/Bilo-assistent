@@ -13,9 +13,9 @@
 // Messages out: {type: "status", current} | {type: "progress", done, total, phase} | {type: "imported", current}
 //               | {type: "deleted"} | {type: "error", code, detail}
 
-importScripts("pkglib.js");
+importScripts("pkglib.js", "measure.js", "objreader.js");
 
-const CHUNK = 8 * PKG.MIB;
+const CHUNK = PKG.PIECE_BYTES;   // S5: one copy step is one checksum piece
 const SPARE = 64 * PKG.MIB;        // room left free besides the package itself
 const CURRENT = "current.json";
 const SLOTS = ["a", "b"];
@@ -98,11 +98,13 @@ async function importPackage(file) {
     const fh = await dir.getFileHandle(tarName(slot), { create: true });
     handle = await fh.createSyncAccessHandle();
     handle.truncate(0);
+    const hashes = [];      // S5: SHA-256 of each copied piece, checked against checksums.json below
     for (let pos = 0; pos < file.size; pos += CHUNK) {
       const buf = new Uint8Array(await file.slice(pos, Math.min(pos + CHUNK, file.size)).arrayBuffer());
       if (!buf.length) throw new PKG.PackageError("CUT", "file shorter than it said");
       const n = handle.write(buf, { at: pos });
       if (n !== buf.length) throw new PKG.PackageError("NO_SPACE", "short write");
+      hashes.push(buf.length === CHUNK ? PKG.hex(await crypto.subtle.digest("SHA-256", buf)) : null);
       postMessage({ type: "progress", phase: "copy", done: pos + buf.length, total: file.size });
     }
     handle.flush();
@@ -124,6 +126,8 @@ async function importPackage(file) {
       throw new PKG.PackageError("BAD_DESCRIPTION", "manifest is not JSON");
     }
     const pkg = PKG.checkManifest(manifest, scan);
+    await checkPieces(scan, readAt, hashes);
+    checkContent(scan, readAt, pkg);
     handle.close();
     handle = null;
 
@@ -149,6 +153,64 @@ async function importPackage(file) {
     await remove(dir, indexName(slot)).catch(() => {});
     if (err && (err.name === "QuotaExceededError")) throw new PKG.PackageError("NO_SPACE", err.message);
     throw err;
+  }
+}
+
+// S5: the pieces before checksums.json against its SHA-256 list. Whole pieces were hashed while copying; the last,
+// shorter piece (it ends where the checksums' header starts) is read back and hashed here.
+async function checkPieces(scan, readAt, hashes) {
+  let doc = null;
+  if (scan.files.checksums) {
+    const [off, size] = scan.files.checksums;
+    try {
+      doc = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readAt(off, size)));
+    } catch (err) {
+      throw new PKG.PackageError("BAD_DESCRIPTION", "checksums are not JSON");
+    }
+  }
+  const covered = scan.checksumsAt;
+  const computed = [];
+  if (doc !== null && covered !== null) {
+    const whole = Math.floor(covered / CHUNK);
+    for (let i = 0; i < whole; i++) computed.push(hashes[i]);
+    if (covered % CHUNK) {
+      const start = whole * CHUNK;
+      const piece = readAt(start, covered - start);
+      computed.push(PKG.hex(await crypto.subtle.digest("SHA-256", piece)));
+    }
+  }
+  PKG.checkChecksums(doc, covered, computed);
+}
+
+// S5: the intersections and the object index are read through the same checks the map screen uses, so a package
+// whose parts cannot be read is refused at import, not found out while driving (T1, T9).
+function checkContent(scan, readAt, pkg) {
+  const text = (kind) => {
+    const [off, size] = scan.files[kind];
+    return new TextDecoder("utf-8", { fatal: true }).decode(readAt(off, size));
+  };
+  try {
+    if (scan.files.intersections) new MEASURE.Intersections(JSON.parse(text("intersections")), pkg.area);
+    if (scan.files["objects-index"] || scan.files["objects-bin"]) {
+      if (!scan.files["objects-index"] || !scan.files["objects-bin"]) throw new Error("objects: one part missing");
+      const [binAt, binSize] = scan.files["objects-bin"];
+      const meta = OBJREADER.checkMeta(JSON.parse(text("objects-index")), binSize);
+      OBJREADER.checkHeader(readAt(binAt, OBJREADER.HEADER), meta);
+      const table = OBJREADER.readCellTable(readAt(binAt + OBJREADER.HEADER, meta.cols * meta.rows * OBJREADER.CELL),
+        meta);
+      // Every cell is decoded once, so a broken part is found now and not while driving (security review L5).
+      for (let k = 0; k < meta.cols * meta.rows; k++) {
+        const first = table[2 * k], count = table[2 * k + 1];
+        if (!count) continue;
+        const pb = readAt(binAt + meta.partsAt + first * OBJREADER.PART, count * OBJREADER.PART);
+        const [lo, hi] = OBJREADER.vertexRange(pb, meta);
+        if ((hi - lo) * OBJREADER.VERTEX > 16 * PKG.MIB) throw new Error("objects: cell too big");
+        const vb = readAt(binAt + meta.verticesAt + lo * OBJREADER.VERTEX, (hi - lo) * OBJREADER.VERTEX);
+        OBJREADER.decodeCell(meta, k % meta.cols, Math.floor(k / meta.cols), pb, vb, lo);
+      }
+    }
+  } catch (err) {
+    throw new PKG.PackageError("BAD_CONTENT", err && err.message);
   }
 }
 
