@@ -1,0 +1,390 @@
+"use strict";
+
+// S5: the live measurements, as pure functions with no browser access (tested by tests.html, T9).
+// Everything is in EPSG:25832 metres (the map grid). Directions are degrees clockwise from grid north.
+//
+// 1. Driving direction: the GPS course above COURSE_MIN_KMH, turned from true north to grid north; below it the
+//    last good direction is kept (S0 results). Without a GPS course, the direction of the last DIR_CHORD_M of track.
+// 2. Metres since the last road intersection (S2 points, passed within PASS_RADIUS_M) or turn (the track's direction
+//    changes by more than TURN_DEG within TURN_WINDOW_M).
+// 3. The 3 nearest map objects (S3 parts): point = centre, line = nearest point on it, area = nearest corner; an
+//    object cut into several parts counts once.
+
+(function (root) {
+  const C = {
+    COURSE_MIN_KMH: 10,     // ASSUMPTION - confirm (S0: course error 6° at 7-18 km/h, unusable below 7)
+    MOVE_MIN_KMH: 2,        // below this the car stands still: GPS jitter is not counted as driving
+    GAP_MS: 5000,           // a longer gap between readings (e.g. screen locked) makes the counter unsure (S0: 5 s)
+    PASS_RADIUS_M: 20,      // ASSUMPTION - confirm: an intersection counts when the car comes this close
+    PASS_FORGET_M: 40,      // a passed intersection can count again once the car is this far from it
+    TURN_DEG: 30,           // overview: a turn is a direction change of more than 30° ...
+    TURN_WINDOW_M: 50,      // ... within 50 m of driving
+    DIR_CHORD_M: 20,        // the track's direction is taken over this much driving (works at low speed too)
+    CORNER_ARM_M: 15,       // a turn's place: the track point with the sharpest bend over +-15 m
+    TURN_SETTLE_M: 20,      // driving after a turn is first seen, before its place is fixed
+    SAME_PLACE_M: 25,       // a turn this close (along the track) to a passed intersection is that intersection
+    KEEP_TRACK_M: 300,      // track kept for the turn finder
+    OBJECTS: 3,
+    OBJECT_MAX_M: 2000,     // objects further away are not looked for
+    ROUND_M: 5,             // distances shown to 5 m (GPS is +-3-6 m, S0)
+    MAX_INTERSECTIONS: 2000000,
+  };
+
+  const RAD = Math.PI / 180;
+
+  function isNum(v) {
+    return typeof v === "number" && Number.isFinite(v);
+  }
+
+  // Degrees to the range (-180, 180].
+  function wrap180(d) {
+    let r = ((d % 360) + 360) % 360;
+    if (r > 180) r -= 360;
+    return r;
+  }
+
+  function wrap360(d) {
+    return ((d % 360) + 360) % 360;
+  }
+
+  function dist(a, b) {
+    return Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+
+  // Grid bearing from a to b, degrees clockwise from grid north.
+  function bearing(a, b) {
+    return wrap360(Math.atan2(b[0] - a[0], b[1] - a[1]) / RAD);
+  }
+
+  // Meridian convergence: how many degrees grid north (UTM 32N) lies east of true north at a place. A GPS course
+  // (from true north) becomes a grid direction by subtracting it. Worked out from proj4 itself, so it is the same
+  // projection the map uses.
+  function convergence(proj4, utm, lat, lon) {
+    const a = proj4("EPSG:4326", utm, [lon, lat]);
+    const b = proj4("EPSG:4326", utm, [lon, lat + 0.001]);
+    return -wrap180(bearing(a, b));
+  }
+
+  function gridCourse(trueCourse, gamma) {
+    return wrap360(trueCourse - gamma);
+  }
+
+  // Angle of a target relative to the driving direction: (-180, 180], positive to the right.
+  function relative(heading, targetBearing) {
+    return wrap180(targetBearing - heading);
+  }
+
+  function angleText(rel) {
+    const r = Math.round(rel);
+    if (r === 0) return "Ligeud";
+    if (Math.abs(r) >= 180) return "Bagud";
+    return r > 0 ? `H ${r}°` : `V ${-r}°`;
+  }
+
+  function roundDist(m) {
+    return Math.round(m / C.ROUND_M) * C.ROUND_M;
+  }
+
+  function distText(m) {
+    const r = roundDist(m);
+    if (r < 1000) return `${r} m`;
+    return `${Math.floor(r / 1000)}.${String(r % 1000).padStart(3, "0")} m`;
+  }
+
+  // ---------- geometry ----------
+
+  // The nearest point to p on the segment a-b: [point, distance].
+  function nearestOnSegment(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    const q = [a[0] + t * dx, a[1] + t * dy];
+    return [q, dist(p, q)];
+  }
+
+  const POINT = 0, LINE = 1, CORNERS = 2;
+
+  // A part: {object, type, shape, xy: [[x, y], ...]}. Returns {d, at} for the nearest place on it.
+  function partDistance(part, p) {
+    const v = part.xy;
+    let best = null;
+    if (part.shape === LINE) {
+      for (let k = 0; k + 1 < v.length; k++) {
+        const [q, d] = nearestOnSegment(p, v[k], v[k + 1]);
+        if (!best || d < best.d) best = { d, at: q };
+      }
+    } else {
+      for (const q of v) {
+        const d = dist(p, q);
+        if (!best || d < best.d) best = { d, at: [q[0], q[1]] };
+      }
+    }
+    return best;
+  }
+
+  // The n nearest different objects among parts: [{object, type, d, at}], nearest first.
+  function nearestObjects(parts, p, n) {
+    const byObject = new Map();
+    for (const part of parts) {
+      const r = partDistance(part, p);
+      if (!r) continue;
+      const old = byObject.get(part.object);
+      if (!old || r.d < old.d) byObject.set(part.object, { object: part.object, type: part.type, d: r.d, at: r.at });
+    }
+    return [...byObject.values()].sort((a, b) => a.d - b.d || a.object - b.object).slice(0, n);
+  }
+
+  // Ring search over the object cells (S3: 640 m, one per level-0 tile). grid: {col0, row0, cols, rows, cell,
+  // origin}. getCell(i, j) gives the cell's parts, or undefined when it is not read yet. Returns
+  // {objects, missing}: when missing is not empty, read those cells and search again.
+  function cellOf(grid, p) {
+    return [Math.floor((p[0] - grid.origin[0]) / grid.cell) - grid.col0,
+      Math.floor((grid.origin[1] - p[1]) / grid.cell) - grid.row0];
+  }
+
+  function searchObjects(grid, getCell, p, n, maxM) {
+    const [ci, cj] = cellOf(grid, p);
+    // Distance from p to the edges of its own cell (west, east, north, south).
+    const x0 = grid.origin[0] + (grid.col0 + ci) * grid.cell;
+    const y1 = grid.origin[1] - (grid.row0 + cj) * grid.cell;
+    const inner = Math.min(p[0] - x0, x0 + grid.cell - p[0], y1 - p[1], p[1] - (y1 - grid.cell));
+    const parts = [];
+    const missing = [];
+    let found = [];
+    for (let k = 0; ; k++) {
+      for (let j = cj - k; j <= cj + k; j++) {
+        for (let i = ci - k; i <= ci + k; i++) {
+          if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) !== k) continue;
+          if (i < 0 || j < 0 || i >= grid.cols || j >= grid.rows) continue;
+          const cell = getCell(i, j);
+          if (cell === undefined) missing.push([i, j]);
+          else for (const part of cell) parts.push(part);
+        }
+      }
+      // Every cell not searched yet is at least this far away.
+      const reach = inner + k * grid.cell;
+      found = nearestObjects(parts, p, n).filter((o) => o.d <= maxM);
+      const coversGrid = ci - k <= 0 && cj - k <= 0 && ci + k >= grid.cols - 1 && cj + k >= grid.rows - 1;
+      if ((found.length >= n && found[n - 1].d <= reach) || reach >= maxM || coversGrid || k > 64) break;
+    }
+    return { objects: found, missing };
+  }
+
+  // ---------- intersections (S2) ----------
+
+  // intersections.json: {format: 1, crs, area, count, points: [[east, north, arms], ...]}. Checked value by value
+  // (T1); a bad file gives an Error with code BAD_INTERSECTIONS.
+  class Intersections {
+    constructor(doc, area) {
+      const bad = (why) => {
+        const e = new Error(`intersections: ${why}`);
+        e.code = "BAD_INTERSECTIONS";
+        throw e;
+      };
+      if (!doc || typeof doc !== "object" || doc.format !== 1 || doc.crs !== "EPSG:25832") bad("format");
+      const pts = doc.points;
+      if (!Array.isArray(pts) || pts.length > C.MAX_INTERSECTIONS || doc.count !== pts.length) bad("points");
+      const m = 1000;
+      this.cell = 100;
+      this.cells = new Map();
+      this.count = pts.length;
+      for (let k = 0; k < pts.length; k++) {
+        const q = pts[k];
+        if (!Array.isArray(q) || q.length !== 3 || !isNum(q[0]) || !isNum(q[1]) || !Number.isInteger(q[2]) ||
+            q[2] < 3 || q[2] > 64) bad(`point ${k}`);
+        if (area && (q[0] < area[0] - m || q[0] > area[2] + m || q[1] < area[1] - m || q[1] > area[3] + m)) {
+          bad(`point ${k} outside the area`);
+        }
+        const key = this.key(Math.floor(q[0] / this.cell), Math.floor(q[1] / this.cell));
+        let list = this.cells.get(key);
+        if (!list) this.cells.set(key, (list = []));
+        list.push({ id: k, xy: [q[0], q[1]], arms: q[2] });
+      }
+    }
+
+    key(i, j) {
+      return `${i}_${j}`;
+    }
+
+    // The nearest intersection within r metres of p: {id, xy, arms, d}, or null.
+    nearest(p, r) {
+      const i0 = Math.floor((p[0] - r) / this.cell), i1 = Math.floor((p[0] + r) / this.cell);
+      const j0 = Math.floor((p[1] - r) / this.cell), j1 = Math.floor((p[1] + r) / this.cell);
+      let best = null;
+      for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+          for (const q of this.cells.get(this.key(i, j)) || []) {
+            const d = dist(p, q.xy);
+            if (d <= r && (!best || d < best.d)) best = { id: q.id, xy: q.xy, arms: q.arms, d };
+          }
+        }
+      }
+      return best;
+    }
+  }
+
+  // ---------- the tracker: driving direction and metres since the last intersection or turn ----------
+
+  // update(fix) with fix = {t (ms), xy, speed (m/s or null), course (grid degrees or null), sure}.
+  // state() = {heading, headingKnown, since, sinceKind ("kryds" | "sving" | null), sinceSure, event: {xy, kind}}.
+  class Tracker {
+    constructor(intersections) {
+      this.ix = intersections || null;
+      this.s = 0;                 // metres driven
+      this.track = [];            // [{s, xy}] while moving
+      this.last = null;           // last sure fix used: {t, xy}
+      this.heading = null;
+      this.event = null;          // {s, xy, kind, sure}
+      this.candidate = null;      // intersection being passed: {id, xy, d, s, at}
+      this.passed = new Map();    // id -> xy of intersections already counted
+      this.turnSeenAt = null;     // s where a turn was first seen, waiting TURN_SETTLE_M before its place is fixed
+      this.noTurnBefore = 0;      // the turn finder looks only at track after this s
+      this.gapSinceEvent = false;
+    }
+
+    // The track point at distance s along it (linear between points), or null outside the kept track.
+    pointAt(s) {
+      const tr = this.track;
+      if (!tr.length || s < tr[0].s || s > tr[tr.length - 1].s) return null;
+      let lo = 0, hi = tr.length - 1;
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (tr[mid].s <= s) lo = mid; else hi = mid;
+      }
+      const a = tr[lo], b = tr[hi];
+      if (b.s === a.s) return a.xy;
+      const t = (s - a.s) / (b.s - a.s);
+      return [a.xy[0] + t * (b.xy[0] - a.xy[0]), a.xy[1] + t * (b.xy[1] - a.xy[1])];
+    }
+
+    // Track direction over the chord ending at s.
+    dirAt(s) {
+      const a = this.pointAt(s - C.DIR_CHORD_M), b = this.pointAt(s);
+      return a && b && dist(a, b) > C.DIR_CHORD_M / 4 ? bearing(a, b) : null;
+    }
+
+    // The distance along the kept track where it comes nearest to xy (between GPS readings, not only at them).
+    sNearest(xy) {
+      const tr = this.track;
+      let best = null;
+      for (let k = 0; k + 1 < tr.length; k++) {
+        const [q, d] = nearestOnSegment(xy, tr[k].xy, tr[k + 1].xy);
+        if (!best || d < best.d) best = { d, s: tr[k].s + dist(tr[k].xy, q) };
+      }
+      return best ? best.s : null;
+    }
+
+    bendAt(s) {
+      const a = this.pointAt(s - C.CORNER_ARM_M), m = this.pointAt(s), b = this.pointAt(s + C.CORNER_ARM_M);
+      if (!a || !m || !b || dist(a, m) < 1 || dist(m, b) < 1) return 0;
+      return Math.abs(wrap180(bearing(m, b) - bearing(a, m)));
+    }
+
+    setEvent(s, xy, kind) {
+      if (this.event && this.event.s > s) return;
+      this.event = { s, xy, kind };
+      this.gapSinceEvent = false;
+    }
+
+    passIntersections(xy) {
+      if (!this.ix) return;
+      for (const [id, q] of this.passed) if (dist(xy, q) > C.PASS_FORGET_M) this.passed.delete(id);
+      let near = this.ix.nearest(xy, C.PASS_RADIUS_M);
+      if (near && this.passed.has(near.id)) near = null;
+      const c = this.candidate;
+      if (c && (!near || near.id !== c.id || near.d > c.d + C.ROUND_M)) {
+        this.passed.set(c.id, c.xy);
+        const at = this.sNearest(c.xy);
+        this.setEvent(at !== null && Math.abs(at - c.s) <= C.PASS_RADIUS_M ? at : c.s, c.xy, "kryds");
+        this.candidate = null;
+        if (near && near.id === c.id) near = null;
+      }
+      if (near && (!this.candidate || near.d < this.candidate.d)) {
+        this.candidate = { id: near.id, xy: near.xy, d: near.d, s: this.s };
+      }
+    }
+
+    findTurns() {
+      const s = this.s;
+      if (this.turnSeenAt === null) {
+        if (s - C.TURN_WINDOW_M - C.DIR_CHORD_M < this.noTurnBefore) return;
+        const now = this.dirAt(s), back = this.dirAt(s - C.TURN_WINDOW_M);
+        if (now === null || back === null || Math.abs(wrap180(now - back)) <= C.TURN_DEG) return;
+        this.turnSeenAt = s;
+      }
+      if (s < this.turnSeenAt + C.TURN_SETTLE_M) return;
+      // The turn's place: the sharpest bend between the start of the window and now.
+      const from = Math.max(this.noTurnBefore, this.turnSeenAt - C.TURN_WINDOW_M - C.DIR_CHORD_M) + C.CORNER_ARM_M;
+      const to = s - C.CORNER_ARM_M;
+      let best = null;
+      for (let q = from; q <= to; q += 1) {
+        const b = this.bendAt(q);
+        if (!best || b > best.b) best = { q, b };
+      }
+      this.turnSeenAt = null;
+      this.noTurnBefore = s;
+      if (!best) return;
+      const xy = this.pointAt(best.q);
+      if (this.event && this.event.kind === "kryds" && Math.abs(this.event.s - best.q) <= C.SAME_PLACE_M) return;
+      if (this.candidate && dist(this.candidate.xy, xy) <= C.SAME_PLACE_M) return;
+      this.setEvent(best.q, xy, "sving");
+    }
+
+    update(fix) {
+      if (!fix || !fix.sure || !Array.isArray(fix.xy) || !isNum(fix.xy[0]) || !isNum(fix.xy[1]) || !isNum(fix.t)) {
+        return this.state();
+      }
+      const prev = this.last;
+      if (prev && fix.t <= prev.t) return this.state();
+      let moving = true;
+      if (prev) {
+        const dt = (fix.t - prev.t) / 1000;
+        if (fix.t - prev.t > C.GAP_MS) this.gapSinceEvent = true;
+        const step = dist(prev.xy, fix.xy);
+        const speed = isNum(fix.speed) && fix.speed >= 0 ? fix.speed : step / dt;
+        moving = speed * 3.6 >= C.MOVE_MIN_KMH;
+        if (moving) this.s += step;
+      }
+      this.last = { t: fix.t, xy: fix.xy };
+      if (moving) {
+        this.track.push({ s: this.s, xy: fix.xy });
+        while (this.track.length > 2 && this.track[1].s < this.s - C.KEEP_TRACK_M) this.track.shift();
+      }
+      // Driving direction.
+      const speed = isNum(fix.speed) ? fix.speed : null;
+      if (isNum(fix.course) && speed !== null && speed * 3.6 >= C.COURSE_MIN_KMH) {
+        this.heading = wrap360(fix.course);
+      } else if (!isNum(fix.course) && moving) {
+        // No GPS course (some devices): the direction of the last DIR_CHORD_M of track, if fast enough.
+        const d = this.dirAt(this.s);
+        const v = speed !== null ? speed : (prev ? dist(prev.xy, fix.xy) / ((fix.t - prev.t) / 1000) : 0);
+        if (d !== null && v * 3.6 >= C.COURSE_MIN_KMH) this.heading = d;
+      }
+      if (moving) {
+        this.passIntersections(fix.xy);
+        this.findTurns();
+      }
+      return this.state();
+    }
+
+    state() {
+      const e = this.event;
+      return {
+        heading: this.heading,
+        headingKnown: this.heading !== null,
+        since: e ? this.s - e.s : null,
+        sinceKind: e ? e.kind : null,
+        sinceSure: e ? !this.gapSinceEvent : false,
+        event: e ? { xy: e.xy, kind: e.kind } : null,
+        driven: this.s,
+      };
+    }
+  }
+
+  root.MEASURE = {
+    C, POINT, LINE, CORNERS,
+    wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
+    nearestOnSegment, partDistance, nearestObjects, cellOf, searchObjects, Intersections, Tracker,
+  };
+})(typeof self !== "undefined" ? self : this);

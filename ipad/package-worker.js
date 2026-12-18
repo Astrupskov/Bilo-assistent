@@ -15,7 +15,7 @@
 
 importScripts("pkglib.js");
 
-const CHUNK = 8 * PKG.MIB;
+const CHUNK = PKG.PIECE_BYTES;   // S5: one copy step is one checksum piece
 const SPARE = 64 * PKG.MIB;        // room left free besides the package itself
 const CURRENT = "current.json";
 const SLOTS = ["a", "b"];
@@ -98,11 +98,13 @@ async function importPackage(file) {
     const fh = await dir.getFileHandle(tarName(slot), { create: true });
     handle = await fh.createSyncAccessHandle();
     handle.truncate(0);
+    const hashes = [];      // S5: SHA-256 of each copied piece, checked against checksums.json below
     for (let pos = 0; pos < file.size; pos += CHUNK) {
       const buf = new Uint8Array(await file.slice(pos, Math.min(pos + CHUNK, file.size)).arrayBuffer());
       if (!buf.length) throw new PKG.PackageError("CUT", "file shorter than it said");
       const n = handle.write(buf, { at: pos });
       if (n !== buf.length) throw new PKG.PackageError("NO_SPACE", "short write");
+      hashes.push(buf.length === CHUNK ? PKG.hex(await crypto.subtle.digest("SHA-256", buf)) : null);
       postMessage({ type: "progress", phase: "copy", done: pos + buf.length, total: file.size });
     }
     handle.flush();
@@ -124,6 +126,7 @@ async function importPackage(file) {
       throw new PKG.PackageError("BAD_DESCRIPTION", "manifest is not JSON");
     }
     const pkg = PKG.checkManifest(manifest, scan);
+    await checkPieces(scan, readAt, hashes);
     handle.close();
     handle = null;
 
@@ -150,6 +153,32 @@ async function importPackage(file) {
     if (err && (err.name === "QuotaExceededError")) throw new PKG.PackageError("NO_SPACE", err.message);
     throw err;
   }
+}
+
+// S5: the pieces before checksums.json against its SHA-256 list. Whole pieces were hashed while copying; the last,
+// shorter piece (it ends where the checksums' header starts) is read back and hashed here.
+async function checkPieces(scan, readAt, hashes) {
+  let doc = null;
+  if (scan.files.checksums) {
+    const [off, size] = scan.files.checksums;
+    try {
+      doc = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readAt(off, size)));
+    } catch (err) {
+      throw new PKG.PackageError("BAD_DESCRIPTION", "checksums are not JSON");
+    }
+  }
+  const covered = scan.checksumsAt;
+  const computed = [];
+  if (doc !== null && covered !== null) {
+    const whole = Math.floor(covered / CHUNK);
+    for (let i = 0; i < whole; i++) computed.push(hashes[i]);
+    if (covered % CHUNK) {
+      const start = whole * CHUNK;
+      const piece = readAt(start, covered - start);
+      computed.push(PKG.hex(await crypto.subtle.digest("SHA-256", piece)));
+    }
+  }
+  PKG.checkChecksums(doc, covered, computed);
 }
 
 async function deletePackage() {
