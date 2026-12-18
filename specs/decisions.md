@@ -25,3 +25,7 @@
 - 2026-12-10: S2 plan approved (`specs/02-stories.md`) with one change: nearby junctions are not joined (no 30 m
   merge); every point where 3 or more roads meet is its own intersection. Roads come from O-Rens's `fetch_vector`
   in blocks of at most 25 km; prep/ORENS_COMMIT moves to O-Rens master 0f9aee8.
+- 2026-12-18: S1, S2 and S3 merged into `master` before S4 (their trial runs can still follow).
+- 2026-12-18: S4 plan approved (`specs/02-stories.md`): the PC packs a race package into one `.bilo` file (plain
+  tar, fixed names only) that the iPad imports from Files into its own storage; OpenLayers and proj4 are vendored;
+  the map is north up; the map follows the car, and goes back to following it 2 minutes after the last touch.
