@@ -22,6 +22,7 @@
     intersections: 64 * MIB,
     roads: 100 * MIB,          // S8: prep/pack.py PART_MAX_BYTES["roads/roads.bin"]
     checksums: MIB,            // S5: prep/pack.py PART_MAX_BYTES["checksums.json"]
+    maptype: 64 * 1024,        // S7: prep/pack.py MAPTYPE_MAX_BYTES
   };
   const PIECE_BYTES = 8 * MIB; // S5: prep/pack.py PIECE_BYTES; the worker copies in pieces of this size
 
@@ -40,6 +41,18 @@
   };
   const TILE_NAME = /^tiles\/kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
 
+  // S7: the extra map types, each in its own file next to the package (prep/maptypes.py TYPES). Only these names
+  // are ever used, also in the app's own file names (T2). DTK25 is the package's own map.
+  const MAP_TYPES = {
+    dtk50: { label: "DTK50", levels: [0, 1, 2] },
+    dtk100: { label: "DTK100", levels: [2] },
+    vektor: { label: "Vektor", levels: [0, 1, 2] },
+  };
+  const MAIN_TYPE = "dtk25";
+  const MAIN_LABEL = "DTK25";
+  const TYPE_FIXED_NAMES = { "maptype.json": "maptype", "checksums.json": "checksums" };
+  const TYPE_TILE_NAME = /^tiles\/(dtk50|dtk100|vektor)_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
+
   // Danish texts for the user, by error code. Plain words, no technical terms (CLAUDE.md).
   const TEXTS = {
     NOT_PACKAGE: "Filen er ikke en løbspakke. Vælg den .bilo-fil, som pc'en har lavet.",
@@ -55,6 +68,8 @@
     DAMAGED: "Filen er blevet ødelagt undervejs. Kopiér den til iPad'en igen, og prøv igen.",
     BAD_CONTENT: "Løbspakkens kryds eller kortting kan ikke læses. Lav den igen på pc'en.",
     OLD_PACKAGE: "Løbspakken er lavet med en ældre udgave af pc-programmet. Lav den igen på pc'en.",
+    PACKAGE_FIRST: "Det er en kortfil. Hent løbspakken først, og hent så kortfilen.",
+    OTHER_PACKAGE: "Kortfilen hører til en anden løbspakke. Vælg kortfilen, der blev lavet sammen med løbspakken.",
   };
 
   class PackageError extends Error {
@@ -122,13 +137,16 @@
     return { name, size: octal(bytes, 124, 12) };
   }
 
-  // What a member is: {kind, key?, level?, col?, row?}. Anything but the fixed names is refused (T1, T2).
-  function classify(name) {
-    if (Object.prototype.hasOwnProperty.call(FIXED_NAMES, name)) return { kind: FIXED_NAMES[name] };
-    const m = TILE_NAME.exec(name);
+  // What a member is: {kind, key?, level?, col?, row?, type?}. Anything but the fixed names is refused (T1, T2).
+  // mode "maptype" (S7): a map type file's names (maptype.json, its tiles, checksums.json).
+  function classify(name, mode) {
+    const fixed = mode === "maptype" ? TYPE_FIXED_NAMES : FIXED_NAMES;
+    if (Object.prototype.hasOwnProperty.call(fixed, name)) return { kind: fixed[name] };
+    const m = mode === "maptype" ? TYPE_TILE_NAME.exec(name) : TILE_NAME.exec(name);
     if (!m) fail("UNKNOWN_PART", "unexpected name");
-    const level = Number(m[1]), col = Number(m[2]), row = Number(m[3]);
-    return { kind: "tile", level, col, row, key: tileKey(level, col, row) };
+    const n = mode === "maptype" ? 2 : 1;
+    const level = Number(m[n]), col = Number(m[n + 1]), row = Number(m[n + 2]);
+    return { kind: "tile", level, col, row, key: tileKey(level, col, row), type: mode === "maptype" ? m[1] : MAIN_TYPE };
   }
 
   function tileKey(level, col, row) {
@@ -154,7 +172,7 @@
   // the end of the file), and returns where everything is: {files: {kind: [offset, size]}, tiles: {key: [offset,
   // size]}, tileCount, levels: {level: count}}. A cut-off file, an unknown name, a duplicate or a part over its
   // limit is refused.
-  function scanTar(readAt, fileSize) {
+  function scanTar(readAt, fileSize, mode) {
     if (!isNumber(fileSize) || fileSize < 2 * BLOCK) fail("NOT_PACKAGE", "too small");
     if (fileSize > LIMITS.package) fail("TOO_BIG", "package");
     const files = {};
@@ -163,13 +181,14 @@
     let tileCount = 0;
     let offset = 0;
     let checksumsAt = null;
+    const types = new Set();
     for (;;) {
       if (offset + BLOCK > fileSize) fail("CUT", "no end block");
       const header = readHeader(readAt(offset, BLOCK));
       if (header === null) break;
       // S5: the checksums cover every byte before their own header, so nothing may come after them.
       if (checksumsAt !== null) fail("UNKNOWN_PART", "a part after the checksums");
-      const what = classify(header.name);
+      const what = classify(header.name, mode);
       const limit = what.kind === "tile" ? LIMITS.tile : LIMITS[what.kind];
       if (header.size > limit) fail("TOO_BIG", what.kind);
       const at = offset + BLOCK;
@@ -181,6 +200,7 @@
         if (!isTilePng(readAt(at, 24))) fail("UNKNOWN_PART", "tile is not a 512 x 512 PNG");
         tiles[what.key] = [at, header.size];
         levels[what.level] = (levels[what.level] || 0) + 1;
+        types.add(what.type);
       } else {
         if (files[what.kind]) fail("UNKNOWN_PART", "part twice");
         files[what.kind] = [at, header.size];
@@ -188,8 +208,13 @@
       }
       offset = at + padded(header.size);
     }
-    if (!files.manifest) fail("BAD_DESCRIPTION", "no manifest");
-    return { files, tiles, tileCount, levels, checksumsAt };
+    if (mode === "maptype") {
+      if (!files.maptype) fail("BAD_DESCRIPTION", "no map type description");
+      if (types.size > 1) fail("UNKNOWN_PART", "tiles of two map types");
+    } else if (!files.manifest) {
+      fail("BAD_DESCRIPTION", "no manifest");
+    }
+    return { files, tiles, tileCount, levels, checksumsAt, type: types.size === 1 ? [...types][0] : null };
   }
 
   function finiteList(v, n) {
@@ -242,6 +267,46 @@
       objects: Boolean(scan && scan.files["objects-bin"]),
       intersections: Boolean(scan && scan.files.intersections),
       roads: Boolean(scan && scan.files.roads),
+    };
+  }
+
+  // S7: a map type file's maptype.json (parsed) checked against its tar's contents and the package it must belong
+  // to (pkg: checkManifest's result for the stored package). Returns {type, label, levels (fine to coarse), origin,
+  // tilePx, mpp, tiles}, the same shape as the package's own grid, so the map uses either the same way.
+  function checkMapType(doc, scan, pkg) {
+    if (!doc || typeof doc !== "object" || Array.isArray(doc) || doc.format !== 1) fail("BAD_DESCRIPTION", "format");
+    if (typeof doc.type !== "string" || !Object.prototype.hasOwnProperty.call(MAP_TYPES, doc.type)) {
+      fail("BAD_DESCRIPTION", "map type");
+    }
+    const t = MAP_TYPES[doc.type];
+    if (!pkg) fail("PACKAGE_FIRST");
+    const p = doc.package;
+    if (!p || typeof p !== "object" || p.created !== pkg.created || !finiteList(p.area, 4) ||
+        !p.area.every((v, i) => v === pkg.area[i])) fail("OTHER_PACKAGE");
+    const grid = doc.grid;
+    if (!grid || !finiteList(grid.origin, 2) || grid.origin[0] !== GRID_ORIGIN[0] ||
+        grid.origin[1] !== GRID_ORIGIN[1] || grid.tile_px !== 512 || !grid.metres_per_pixel) {
+      fail("BAD_DESCRIPTION", "grid");
+    }
+    const levels = doc.levels;
+    if (!Array.isArray(levels) || levels.length !== t.levels.length || !t.levels.every((k, i) => levels[i] === k)) {
+      fail("BAD_DESCRIPTION", "levels");
+    }
+    const mpp = {};
+    for (const k of levels) {
+      if (grid.metres_per_pixel[String(k)] !== KORT25_MPP * 2 ** k) fail("BAD_DESCRIPTION", "metres per pixel");
+      mpp[k] = KORT25_MPP * 2 ** k;
+    }
+    const total = doc.tiles && doc.tiles.total;
+    if (!Number.isInteger(total) || total < 1) fail("BAD_DESCRIPTION", "tile count");
+    if (scan) {
+      if (scan.tileCount !== total) fail("MISSING_TILES", `${scan.tileCount} of ${total}`);
+      if (scan.type !== doc.type) fail("UNKNOWN_PART", "tiles of another map type");
+      for (const k of Object.keys(scan.levels)) if (!(Number(k) in mpp)) fail("UNKNOWN_PART", "tile level");
+    }
+    return {
+      type: doc.type, label: t.label, levels: levels.slice().sort((a, b) => a - b), origin: grid.origin.slice(),
+      tilePx: 512, mpp, tiles: total,
     };
   }
 
@@ -317,6 +382,7 @@
 
   root.PKG = {
     MIB, GIB, BLOCK, LIMITS, TEXTS, PIECE_BYTES, checkChecksums, hex, FOLLOW_BACK_MS, UTM32N,
+    MAP_TYPES, MAIN_TYPE, MAIN_LABEL, checkMapType,
     PackageError, textFor, readHeader, isTilePng, classify, tileKey, scanTar, checkManifest, tileGrid, tileExtent, toUtm,
     Follow,
   };

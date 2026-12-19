@@ -314,7 +314,7 @@ def _pack(args):
         print(f"  {part}: not finished, left out (run `{part}` again, then `pack`)")
     print("Copy this file to the iPad (Files app) and choose it under \"Hent løbspakke\".")
     if s.maps:
-        print("Map types, one file each; copy them too and choose each under \"Hent korttype\" after the package:")
+        print("Map types, one file each: copy them too, and choose each under \"Hent løbspakke\" after the package:")
         for f in s.maps:
             print(f"  {f.path}  ({f.tiles:,} tiles, {f.bytes / 1e6:,.1f} MB)")
     return 0

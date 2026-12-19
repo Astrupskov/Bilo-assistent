@@ -123,4 +123,4 @@ def test_pack_prints_the_type_files(pkg, capsys):
     _add(pkg, "dtk100")
     assert cli.main(["pack", "--package", str(pkg)]) == 0
     out = capsys.readouterr().out
-    assert "Hent korttype" in out and "trial.dtk100.bilo" in out
+    assert "Map types" in out and "trial.dtk100.bilo" in out
