@@ -38,7 +38,9 @@ Realistic risks are malformed input, secrets handling, location privacy, supply 
 
 ### T2 Files and paths (S1)
 - The prep app writes only inside the package folder the user chose; names inside the package are made from the tile
-  grid or fixed names, never from response text.
+  grid or fixed names, never from response text. The one exception: `pack` copies the `.bilo` files it wrote, under
+  their own names, into `<OneDrive>\Bilo-pakker` (or the `--onedrive` folder); it never deletes or overwrites other
+  files there, refuses a link, and tests never see the real OneDrive (`conftest.py` clears its variables).
 - No temporary files with predictable names in shared folders; temp files are removed on failure.
 
 ### T3 API key and network (S1, S2)
