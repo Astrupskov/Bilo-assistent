@@ -7,7 +7,7 @@
 // S8: the counter starts at road junctions and where the car left the road; the next 5 junctions along the road.
 // S7: more map types (DTK50, DTK100, Vektor), each imported as its own file next to the package, chosen in the top bar.
 
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.6.1";
 
 function $(id) {
   return document.getElementById(id);

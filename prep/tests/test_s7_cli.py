@@ -57,7 +57,7 @@ def test_help_lists_the_types(capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["maps", "--help"])
     assert e.value.code == 0
-    assert "dtk50 dtk100 vektor" in capsys.readouterr().out
+    assert "dtk50 dtk100 vektor hoeje lave" in capsys.readouterr().out
 
 
 def test_maps_fetches_the_types_and_says_so(tmp_path, wms, key, capsys):
@@ -83,7 +83,7 @@ def test_offline_rerun_needs_no_key(tmp_path, wms, key, no_key, monkeypatch, cap
 
 def test_exit_codes(tmp_path, wms, no_key, capsys):
     folder = _package(tmp_path)
-    assert cli.main(["maps", "--package", str(folder), "--types", "hoeje"]) == 2
+    assert cli.main(["maps", "--package", str(folder), "--types", "hoje"]) == 2
     assert "unknown map type" in capsys.readouterr().out
     assert cli.main(["maps", "--package", str(folder), "--types", "dtk50"]) == 2
     assert "no Datafordeler API key" in capsys.readouterr().out
@@ -97,3 +97,15 @@ def test_a_403_stops_with_exit_1_and_no_key_in_the_output(tmp_path, wms, key, ca
     assert cli.main(["maps", "--package", str(folder), "--types", "dtk50"]) == 1
     out = capsys.readouterr().out
     assert "Fetch stopped" in out and FAKE_KEY not in out
+
+
+def test_vektor_prints_its_fetch_progress(tmp_path, key, monkeypatch, capsys):
+    from orens.fetch import wms as orens_wms
+    from test_s7_maptypes import VectorWfs
+    monkeypatch.setattr(orens_wms, "urlopen", VectorWfs({}))
+    folder = _package(tmp_path)
+    assert cli.main(["maps", "--package", str(folder), "--types", "vektor"]) == 0
+    out = capsys.readouterr().out
+    assert "First the GeoDanmark data is fetched" in out
+    assert "Vektor data: block 1 of" in out and "fetched" in out
+    assert "blocks made" in out and FAKE_KEY not in out

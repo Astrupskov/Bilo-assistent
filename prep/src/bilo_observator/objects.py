@@ -47,6 +47,11 @@ DASH_CLOSE_PX = 9       # dashed lines: Havdrup's paths have gaps of up to 8 px 
 LINE_SIMPLIFY_PX = 1.2  # polylines kept within 1.5 m
 AREA_SIMPLIFY_PX = 2.0  # outlines kept within 2.5 m before corners are looked for
 CORNER_DEG = 30.0       # a corner turns more than this (overview)
+# S7 step 2: with Bilo-Kort c427477 (S160's forest edge), a wood's inner corner can come out cut off at 45°: two
+# half turns a few pixels apart. Two neighbouring corners at most CHAMFER_PX apart, each turning less than
+# CHAMFER_DEG, are one corner at their middle. A real corner of a small building turns about 90° and stays two.
+CHAMFER_PX = 5.0        # 6.25 m
+CHAMFER_DEG = 60.0
 EDGE_PX = 2             # corners this close to the window's edge come from the cut, not the map
 MIN_TREE_PX = 20
 SPRING_HALF_PX = 3.5    # a spring's dot is at least 7 px across; streams are at most 5-6 px wide (Havdrup, Ejby)
@@ -341,7 +346,23 @@ def corners_of(outline, eps=AREA_SIMPLIFY_PX, min_deg=CORNER_DEG):
     ok = (na > 0) & (nb > 0)
     cos = np.einsum("ij,ij->i", a, b) / np.maximum(na * nb, 1e-9)
     turn = np.degrees(np.arccos(np.clip(cos, -1, 1)))
-    return s[ok & (turn > min_deg)]
+    keep = ok & (turn > min_deg)
+    pts, turns = s[keep], turn[keep]
+    if len(pts) < 2:
+        return pts
+    out, used = [], np.zeros(len(pts), bool)
+    for i in range(len(pts)):
+        if used[i]:
+            continue
+        j = (i + 1) % len(pts)
+        if (j != i and not used[j] and turns[i] < CHAMFER_DEG and turns[j] < CHAMFER_DEG
+                and np.linalg.norm(pts[j] - pts[i]) <= CHAMFER_PX):
+            out.append((pts[i] + pts[j]) / 2)
+            used[i] = used[j] = True
+        else:
+            out.append(pts[i])
+            used[i] = True
+    return np.asarray(out)
 
 
 def _area_corners(mask, lab):

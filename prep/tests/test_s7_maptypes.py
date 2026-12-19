@@ -57,8 +57,9 @@ def _files(folder, t):
 
 def test_types_and_names():
     assert maptypes.parse_types(["VEKTOR", "dtk50"]) == [TYPES["dtk50"], TYPES["vektor"]]
-    with pytest.raises(MapTypeError, match="unknown map type hoeje"):
-        maptypes.parse_types(["hoeje"])
+    with pytest.raises(MapTypeError, match="unknown map type hoje"):
+        maptypes.parse_types(["hoje"])
+    assert [t.name for t in maptypes.parse_types(["LAVE", "hoeje"])] == ["hoeje", "lave"]
     assert maptypes.tile_name(TYPES["dtk50"], 1, 230, 202) == "dtk50_L1_230_202.png"
 
 
@@ -133,6 +134,30 @@ def test_dtk100_is_fetched_at_5_m(tmp_path, wms):
     box = [float(v) for v in q["BBOX"].split(",")]
     assert box[2] - box[0] == 2048 * 5.0
     assert all(n.startswith("dtk100_L2_") for n in _files(folder, TYPES["dtk100"]))
+
+
+@pytest.mark.parametrize("name, layer, host", [("hoeje", "dtk_hoeje_maalebordsblade", "HoejeMaalebordsblade"),
+                                               ("lave", "dtk_lave_maalebordsblade", "LaveMaalebordsblade")])
+def test_maalebordsblade_are_fetched_at_2_5_m_from_their_own_service(tmp_path, monkeypatch, name, layer, host):
+    from orens.fetch import wms as orens_wms
+    urls = []
+    fake = SizedWms()
+
+    def opener(url, timeout):
+        urls.append(url)
+        return fake(url, timeout)
+    monkeypatch.setattr(orens_wms, "urlopen", opener)
+    folder = _package(tmp_path)
+    t = TYPES[name]
+    s = fetch_type(folder, t, FAKE_KEY)
+    q = fake.requests[0]
+    assert q["LAYERS"] == layer and q["WIDTH"] == "2048"
+    box = [float(v) for v in q["BBOX"].split(",")]
+    assert box[2] - box[0] == 2048 * 2.5
+    assert f"/{host}/" in urls[0]
+    names = _files(folder, t)
+    assert s.complete and names and all(n.startswith(f"{name}_L1_") or n.startswith(f"{name}_L2_") for n in names)
+    assert package.read_manifest(folder)["maps"][name]["grid"]["metres_per_pixel"] == {"1": 2.5, "2": 5.0}
 
 
 def test_coarse_levels_are_made_from_the_block(tmp_path, monkeypatch):
@@ -357,3 +382,17 @@ def test_a_broken_fetch_time_in_the_manifest_is_not_read(tmp_path, wms):
     s = fetch_type(folder, TYPES["dtk100"], FAKE_KEY)
     e = package.read_manifest(folder)["maps"]["dtk100"]
     assert s.complete and isinstance(e["fetch_seconds"], float) and e["fetch_seconds"] < 60
+
+
+def test_vektor_fetch_reports_progress_per_page_layer_and_block(tmp_path, monkeypatch, vector_area):
+    from orens.fetch import wms as orens_wms
+    features, _ = vector_area
+    monkeypatch.setattr(orens_wms, "urlopen", VectorWfs(features))
+    seen = []
+    fetch_type(_package(tmp_path), TYPES["vektor"], FAKE_KEY, vector_progress=seen.append)
+    vbs = {maptypes.vector_block_of(b) for b in maptypes.blocks(TYPES["vektor"], AREA)}
+    assert {p.blocks for p in seen} == {len(vbs)}
+    assert any(p.layer == "vejmidte" and p.features == 1 for p in seen)
+    done = [p for p in seen if p.layers_done == p.layers and p.layers > 0]
+    assert sorted({p.block for p in done}) == list(range(1, len(vbs) + 1))
+    assert all(b.seconds >= a.seconds for a, b in zip(seen, seen[1:]))

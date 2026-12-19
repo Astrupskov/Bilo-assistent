@@ -4,6 +4,7 @@ checks of the iPad app (no map data, no network, no key).
 Usage (from the repository folder):
     .\\env\\Scripts\\python.exe tools\\s7_demo_package.py
 Writes packages\\s7-demo\\ and packages\\s7-demo.bilo, s7-demo.dtk50.bilo, s7-demo.dtk100.bilo, s7-demo.vektor.bilo,
+s7-demo.hoeje.bilo, s7-demo.lave.bilo,
 and a map file of another package, packages\\s7-other.dtk100.bilo (git ignores packages\\ and *.bilo). Every tile shows
 its map type, level, column and row, so a screenshot shows which type the app shows and whether it is in place.
 """
@@ -21,7 +22,8 @@ from s4_demo_package import make_demo  # noqa: E402
 
 orens_link.ensure_importable()
 
-COLOURS = {"dtk50": (255, 214, 214), "dtk100": (214, 214, 255), "vektor": (255, 255, 255)}
+COLOURS = {"dtk50": (255, 214, 214), "dtk100": (214, 214, 255), "vektor": (255, 255, 255),
+           "hoeje": (240, 226, 196), "lave": (214, 240, 214)}
 CENTRE = (695546.0, 6160361.0)          # Havdrup, as S4's demo
 
 
@@ -58,7 +60,7 @@ def main():
     out = ROOT / "packages" / "s7-demo"                      # fixed: the script removes and remakes only these
     other = ROOT / "packages" / "s7-other"
     make_demo(out, CENTRE, 4.0)
-    _add_types(out, ["dtk50", "dtk100", "vektor"])
+    _add_types(out, ["dtk50", "dtk100", "vektor", "hoeje", "lave"])
     s = pack.pack_package(out)
     print(f"{s.path} ({s.bytes / 1e6:.1f} MB)")
     for f in s.maps:

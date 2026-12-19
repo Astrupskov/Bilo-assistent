@@ -210,3 +210,14 @@ def test_havdrup_spot_heights(havdrup):
     assert all(k.shape == POINT and len(k.xy) == 1 for k in koter)
     x0, y0 = crop_world("havdrup_native_600")
     assert any(_near(k.xy, world(x0, y0, 53, 381), 4.0) for k in koter)
+
+
+def test_a_corner_cut_off_at_45_degrees_is_one_corner_but_a_small_building_keeps_its_corners():
+    """S7 step 2 (Bilo-Kort c427477): two half turns a few pixels apart are one corner; 90° turns stay apart."""
+    square = np.array([[0, 0], [0, 40], [40, 40], [40, 0]], float)
+    chamfered = np.array([[0, 0], [0, 37], [3, 40], [40, 40], [40, 0]], float)
+    assert len(objects.corners_of(square, eps=0.5)) == 4
+    got = objects.corners_of(chamfered, eps=0.5)
+    assert len(got) == 4 and any(np.allclose(p, [1.5, 38.5]) for p in got)
+    small = np.array([[0, 0], [0, 4], [5, 4], [5, 0]], float)
+    assert len(objects.corners_of(small, eps=0.5)) == 4

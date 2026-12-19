@@ -115,19 +115,24 @@ async function buttons(page) {
   check("a cut-off map file is refused", m.startsWith("Filen er ikke hel"), m);
   m = await importFile(page, changed);
   check("a map file with a changed byte is refused", m.startsWith("Filen er blevet ødelagt"), m);
+  m = await importFile(page, TYPE("hoeje"));
+  check("Høje målebordsblade file imported", m.startsWith("Kortet Høje MB er hentet"), m);
+  m = await importFile(page, TYPE("lave"));
+  check("Lave målebordsblade file imported", m.startsWith("Kortet Lave MB er hentet"), m);
   m = await importFile(page, TYPE("dtk100"));
   check("DTK100 file imported", m.startsWith("Kortet DTK100 er hentet: 32 kortstykker"), m);
   const maps = (await page.textContent("#pkg-maps")).trim();
-  check("Mere lists the map types", maps === "DTK25, DTK50, DTK100, Vektor", maps);
+  check("Mere lists the map types", maps === "DTK25, DTK50, DTK100, Vektor, Høje MB, Lave MB", maps);
   await shot(page, "1-more-with-map-types.png");
   let files = await storedFiles(page);
   check("one stored file per type, no leftovers from refused files",
-    files.filter((n) => n.startsWith("map-")).join(",") === "map-dtk100-a.tar,map-dtk50-a.tar,map-vektor-a.tar",
+    files.filter((n) => n.startsWith("map-")).join(",") ===
+      "map-dtk100-a.tar,map-dtk50-a.tar,map-hoeje-a.tar,map-lave-a.tar,map-vektor-a.tar",
     files.join(", "));
   await page.click("#more-close");
 
   // The choice in the top bar: the newest import is shown; each button switches type, place and scale stay.
-  check("map type buttons", JSON.stringify(await buttons(page)) === JSON.stringify(["DTK25", "DTK50", "DTK100*", "Vektor"]),
+  check("map type buttons", JSON.stringify(await buttons(page)) === JSON.stringify(["DTK25", "DTK50", "DTK100*", "Vektor", "Høje MB", "Lave MB"]),
     JSON.stringify(await buttons(page)));
   let t = await centreTile(page);
   check("DTK100 shows its 5 m tiles", JSON.stringify(t.resolutions) === "[5]" && t.key === `2_${Math.floor((t.centre[0] - 400000) / 2560)}_${Math.floor((6420000 - t.centre[1]) / 2560)}`,
@@ -148,6 +153,19 @@ async function buttons(page) {
   t = await centreTile(page);
   check("Vektor at 1:20.000 shows level 2", t.key === "2_115_101", JSON.stringify(t));
   await shot(page, "4-vektor-at-20000.png");
+  await page.click("#maptypes button[data-type='hoeje']");
+  await page.waitForTimeout(800);
+  t = await centreTile(page);
+  check("Høje MB at 1:20.000 shows its level 2", JSON.stringify(t.resolutions) === "[5,2.5]" && t.key === "2_115_101",
+    JSON.stringify(t));
+  await shot(page, "4b-hoeje-at-20000.png");
+  await page.click("#scales button[data-scale='2000']");
+  await page.click("#maptypes button[data-type='lave']");
+  await page.waitForTimeout(800);
+  t = await centreTile(page);
+  check("Lave MB at 1:2.000 shows its finest level 1", t.key === "1_230_202", JSON.stringify(t));
+  await shot(page, "4c-lave-at-2000.png");
+  await page.click("#scales button[data-scale='20000']");
   await page.click("#maptypes button[data-type='dtk25']");
   await page.waitForTimeout(800);
   t = await centreTile(page);
@@ -160,7 +178,7 @@ async function buttons(page) {
   await page.waitForSelector("#empty[hidden]", { state: "attached" });
   await page.waitForTimeout(1500);
   check("offline reload keeps the chosen type",
-    JSON.stringify(await buttons(page)) === JSON.stringify(["DTK25", "DTK50", "DTK100", "Vektor*"]),
+    JSON.stringify(await buttons(page)) === JSON.stringify(["DTK25", "DTK50", "DTK100", "Vektor*", "Høje MB", "Lave MB"]),
     JSON.stringify(await buttons(page)));
   t = await centreTile(page);
   check("and shows its tiles", t.key === "2_115_101" && JSON.stringify(t.resolutions) === "[5,2.5,1.25]", JSON.stringify(t));
@@ -172,13 +190,19 @@ async function buttons(page) {
   m = await importFile(page, MAIN);
   files = await storedFiles(page);
   check("the same package again keeps the map types", (await page.textContent("#pkg-maps")).includes("Vektor") &&
-    files.filter((n) => n.startsWith("map-")).length === 3, files.join(", "));
+    files.filter((n) => n.startsWith("map-")).length === 5, files.join(", "));
   await page.click("#map-list button:has-text('Slet Vektor')");
   await page.waitForFunction(() => document.querySelector("#more [data-import-msg]").textContent.includes("slettet"));
   files = await storedFiles(page);
   check("deleting Vektor removes only its files", !files.some((n) => n.includes("vektor")) &&
     files.some((n) => n.includes("dtk50")), files.join(", "));
   check("the chosen type falls back to DTK25", (await buttons(page)).includes("DTK25*"), JSON.stringify(await buttons(page)));
+  await page.click("#more-close");
+  await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.waitForTimeout(800);
+  await shot(page, "6-upright-all-types.png");
+  await page.click("#more-open");
 
   // Deleting the package removes every file, map files too.
   await page.click("#delete");
