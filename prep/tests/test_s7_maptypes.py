@@ -225,3 +225,125 @@ def test_nothing_is_written_outside_the_package_maps_folder_and_manifest(tmp_pat
     for p in new:
         rel = p.relative_to(folder)
         assert rel.parts[0] == "maps", rel
+
+
+# --- Vektor -----------------------------------------------------------------------------------------------------------
+
+class VectorWfs:
+    """A fake GeoDanmark WFS for every Vektor layer: `features` {layer: [GeoJSON feature]}; other layers are empty."""
+
+    def __init__(self, features):
+        self.features = features
+        self.requests = []
+
+    def __call__(self, url, timeout):
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        self.requests.append(q)
+        layer = q["typeNames"].split(":")[1].removesuffix("_current")
+        box = [float(v) for v in q["bbox"].split(",")[:4]]
+        feats = [f for f in self.features.get(layer, []) if _touches(f, box)]
+        start, count = int(q["startIndex"]), int(q["count"])
+        page = feats[start:start + count]
+        doc = {"type": "FeatureCollection", "features": page, "numberReturned": len(page), "numberMatched": len(feats)}
+        return io.BytesIO(json.dumps(doc).encode())
+
+
+def _touches(f, box):
+    c = f["geometry"]["coordinates"]
+    pts = c if f["geometry"]["type"] == "LineString" else c[0]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs) <= box[2] and max(xs) >= box[0] and min(ys) <= box[3] and max(ys) >= box[1]
+
+
+def _road(fid, *pts):
+    return {"type": "Feature", "id": fid, "geometry": {"type": "LineString",
+                                                       "coordinates": [[x, y, 10.0] for x, y in pts]},
+            "properties": {"vejmidtetype": "Vej", "vejkategori": "Mellem vej", "status": "Gældende"}}
+
+
+def _building(fid, x, y, s=20.0):
+    ring = [[x, y, 10.0], [x + s, y, 10.0], [x + s, y + s, 10.0], [x, y + s, 10.0], [x, y, 10.0]]
+    return {"type": "Feature", "id": fid, "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "properties": {"status": "Gældende"}}
+
+
+@pytest.fixture
+def vector_area():
+    """A road across the whole test area (east-west through the middle) and a building."""
+    cx, cy = (AREA[0] + AREA[2]) / 2, (AREA[1] + AREA[3]) / 2
+    return {"vejmidte": [_road("r1", (AREA[0] - 1000, cy), (AREA[2] + 1000, cy))],
+            "bygning": [_building("b1", cx + 300, cy + 300)]}, (cx, cy)
+
+
+def test_vektor_is_fetched_per_vector_block_and_drawn_block_by_block(tmp_path, monkeypatch, vector_area):
+    from orens.fetch import wms as orens_wms
+    features, (cx, cy) = vector_area
+    fake = VectorWfs(features)
+    monkeypatch.setattr(orens_wms, "urlopen", fake)
+    folder = _package(tmp_path)
+    t = TYPES["vektor"]
+    drawn = []
+    real_draw = maptypes.draw_vector_block
+
+    def draw(store, t_, b):
+        img = real_draw(store, t_, b)
+        drawn.append((b, img.shape))
+        return img
+    s = fetch_type(folder, t, FAKE_KEY, draw_block=draw)
+    bl = maptypes.blocks(t, AREA)
+    assert s.complete and s.made == len(bl) and len(drawn) == len(bl)
+    assert all(shape == (2048, 2048) for _, shape in drawn)              # one block at a time, never the whole area
+    vblocks = {maptypes.vector_block_of(b) for b in bl}
+    layers = {q["typeNames"] for q in fake.requests}
+    assert "geodkv_v001:vejmidte_current" in layers and "geodkv_v001:bygning_current" in layers
+    for vb in vblocks:
+        assert maptypes.vector_file(folder, t, *vb).is_file()
+    # the road's black edges are on the level-0 tile it crosses, in the right rows (white middle, Kort25 widths)
+    lvl, col, row = 0, int((cx - 400_000) // 640), int((6_420_000 - cy) // 640)
+    tile = np.asarray(Image.open(maptypes.type_folder(folder, t) / maptypes.tile_name(t, lvl, col, row)))
+    y = int(round((6_420_000 - row * 640 - cy) / 1.25))
+    assert tile.ndim == 2 and tile[max(0, y - 10):y + 11, :].min() == 0
+    assert tile[y, :].min() == 255
+    # the building (20 x 20 m) is filled black at its place, and the ground between road and building is white
+    bx, by = cx + 310, cy + 310
+    col, row = int((bx - 400_000) // 640), int((6_420_000 - by) // 640)
+    tile = np.asarray(Image.open(maptypes.type_folder(folder, t) / maptypes.tile_name(t, 0, col, row)))
+    px, py = int((bx - 400_000 - col * 640) / 1.25), int((6_420_000 - row * 640 - by) / 1.25)
+    assert tile[py, px] == 0
+    gx, gy = cx + 310, cy + 150
+    col, row = int((gx - 400_000) // 640), int((6_420_000 - gy) // 640)
+    tile = np.asarray(Image.open(maptypes.type_folder(folder, t) / maptypes.tile_name(t, 0, col, row)))
+    assert tile[int((6_420_000 - row * 640 - gy) / 1.25), int((gx - 400_000 - col * 640) / 1.25)] == 255
+    # a second run fetches and draws nothing
+    n = len(fake.requests)
+    s = fetch_type(folder, t, None)
+    assert s.made == 0 and len(fake.requests) == n
+
+
+def test_vektor_blocks_join_without_a_seam(tmp_path, monkeypatch, vector_area):
+    """Two neighbouring blocks drawn one at a time give the same pixels as one drawing of both."""
+    from orens import vector_store
+    from orens.core import vector_map
+    from orens.fetch import fetch_vector
+    from orens.fetch import wms as orens_wms
+    features, (cx, cy) = vector_area
+    monkeypatch.setattr(orens_wms, "urlopen", VectorWfs(features))
+    t = TYPES["vektor"]
+    b = [x for x in maptypes.blocks(t, AREA) if x.bbox[1] <= cy < x.bbox[3]][:2]
+    assert b[0].bbox[2] == b[1].bbox[0]
+    path = tmp_path / "v.sqlite"
+    fetch_vector(maptypes.vector_bbox(t, *maptypes.vector_block_of(b[0])), path, FAKE_KEY)
+    with vector_store.open_store(path) as store:
+        left = maptypes.draw_vector_block(store, t, b[0])
+        right = maptypes.draw_vector_block(store, t, b[1])
+        both = vector_map.preview_image(store, vector_map.original_groups(),
+                                        (b[0].bbox[0], b[0].bbox[1], b[1].bbox[2], b[1].bbox[3]), mpp=1.25)
+    assert np.array_equal(np.hstack([left, right]), both)
+
+
+def test_vector_fetch_box_has_a_margin():
+    t = TYPES["vektor"]
+    b = maptypes.blocks(t, AREA)[0]
+    box = maptypes.vector_bbox(t, *maptypes.vector_block_of(b))
+    assert box[0] <= b.bbox[0] - maptypes.VECTOR_MARGIN_M and box[3] >= b.bbox[3] + maptypes.VECTOR_MARGIN_M
+    assert box[2] - box[0] <= 50_000
