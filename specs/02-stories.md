@@ -818,7 +818,7 @@ there is one (answer 2).
    "Følg bilen" (when the map was moved by hand) and "Mere". The map stops at the panel, so the car is in the middle of
    the free map.
 2. The counter ("Fra kryds"/"Fra vejen") is written beside the orange X, e.g. "350 m".
-3. Each of the 3 map things has "H 45° · 320 m" beside its ring; the numbers 1-3 and the names go (the map symbol in the
+3. Each of the 3 map things has "45° · 320 m" beside its ring (no "H"/"V": product owner, 2026-12-19); the numbers 1-3 and the names go (the map symbol in the
    ring shows what it is; ASSUMPTION - confirm).
 4. Each of the next 5 junctions ahead gets a small ring and its distance along the road, e.g. "400 m".
 5. Labels go on the side of the mark away from the car; they never cover each other, a mark or the car (moved by a

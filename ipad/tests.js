@@ -1305,7 +1305,10 @@ test("S9 labels: a label moved away from another label does not land on its own 
 });
 
 test("S9 labels: object text is direction and distance", () => {
-  eq(M().objectLabel("H 45°", "320 m"), "H 45° · 320 m");
+  eq(M().objectLabel("H 45°", "320 m"), "45° · 320 m");
+  eq(M().objectLabel("V 108°", "63 m"), "108° · 63 m");
+  eq(M().objectLabel("Ligeud", "80 m"), "Ligeud · 80 m");
+  eq(M().objectLabel("Bagud", "80 m"), "Bagud · 80 m");
   eq(M().objectLabel(null, "80 m"), "80 m");
 });
 

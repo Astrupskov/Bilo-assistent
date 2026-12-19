@@ -78,3 +78,4 @@
   above it while there is one.
 - 2026-12-19 (agent; confirm): S9 map things show direction and distance only (no name, no number 1-3); labels on the
   side away from the car, moved by a line or to the mark's other side to keep clear of other labels, marks and the car.
+- 2026-12-19 (product owner): S9 the angle beside a ring has no "H"/"V" ("45° · 320 m"); "Ligeud" and "Bagud" stay.

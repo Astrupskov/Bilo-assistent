@@ -76,8 +76,7 @@ async function panel(page) {
 }
 
 const metres = (text) => Number(text.replace(" m", "").replace(".", ""));
-const degrees = (text) => (text === "Ligeud" ? 0 : text === "Bagud" ? 180 :
-  (text.startsWith("H") ? 1 : -1) * Number(text.slice(2, -1)));
+const degrees = (text) => (text === "Ligeud" ? 0 : text === "Bagud" ? 180 : Number(text.slice(0, -1)));
 
 function labelsApart(labels) {
   for (let a = 0; a < labels.length; a++) {
@@ -96,7 +95,8 @@ function comparePanel(name, p, cp) {
   check(`${name}: 3 objects labelled on the map`, p.rows.length === 3, JSON.stringify(p.rows));
   cp.objects.forEach((o, k) => {
     const r = p.rows[k] || { name: "", angle: "", dist: "" };
-    const da = Math.abs(((degrees(r.angle) - o.rel + 540) % 360) - 180);
+    const da = Math.abs(degrees(r.angle) - Math.abs(o.rel));      // S9: no "H"/"V" on the map
+    check(`${name}: object ${k + 1} has no H or V`, /^\d/.test(r.angle) || r.angle === "Ligeud" || r.angle === "Bagud", r.angle);
     check(`${name}: object ${k + 1} is ${o.name} ${o.angle} · ${Math.round(o.d)} m`,
       r.name === o.name && da <= 2 && Math.abs(metres(r.dist) - o.d) <= 5, `${r.name} ${r.angle} ${r.dist}`);
   });

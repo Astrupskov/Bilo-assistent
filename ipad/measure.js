@@ -613,9 +613,10 @@
     });
   }
 
-  // "H 45° · 320 m" beside a map thing's ring; only the distance while the driving direction is not known.
+  // "45° · 320 m" beside a map thing's ring, without "H"/"V" (product owner, 2026-12-19: the ring's side of the car
+  // shows it); only the distance while the driving direction is not known.
   function objectLabel(angle, distance) {
-    return angle ? `${angle} · ${distance}` : distance;
+    return angle ? `${angle.replace(/^[HV] /, "")} · ${distance}` : distance;
   }
 
   // ---------- fixed map scales (product owner, 2026-12-18) ----------
