@@ -11,6 +11,7 @@
 | S6 | Test drive and adjustments | both | not started |
 | S7 | All 6 map types in the race package | both | planning in its own thread; waits for the målebordsblade in Bilo-Kort |
 | S8 | Counter from junctions and leaving the road; the next 5 junctions ahead | both | built, waiting for review and a drive |
+| S7 | More map types (DTK50, DTK100, Vektor; høje and lave målebordsblade later) and a map type choice | both | built without målebordsblade, waiting for review and a trial fetch |
 
 Scaffolding (repository, specs, empty prep CLI, iPad app shell): done 2026-11-20.
 
@@ -768,3 +769,36 @@ carriageways are two lines; a turn onto a field track right next to a road is se
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.
+
+## S7 – More map types
+- DTK50, DTK100, Vektor and Bilo-Kort's høje and lave målebordsblade next to DTK25, chosen in the iPad's top bar.
+
+### S7 plan (approved by the product owner 2026-12-19; project files `s7/S7-plan.md`)
+One file per map type next to the race package (answer 1); no separate storage test, the first real import of all
+type files is the test (answer 2). Built before Bilo-Kort has the målebordsblade (product owner, 2026-12-19: "Er der
+dele du kan kode nu imens vi venter?"); they are a small later step.
+
+**Status (2026-12-19): built without the målebordsblade, waiting for review and a trial fetch.**
+- PC: `maptypes.py` and the `maps` command (`maps --package P --types dtk50 dtk100 vektor`): tiles in
+  `<package>/maps/<type>/<type>_L<level>_<col>_<row>.png` on S1's grid, levels 0-2 (DTK100: level 2, its own 5 m), in
+  blocks of 4 x 4 tiles of the finest level: one 2,048 px request per block through Bilo-Kort's `fetch_area`, coarser
+  levels made on the PC. Vektor: Bilo-Kort's `fetch_vector` per 10 km block plus 200 m, drawn per block with Bilo-Kort's
+  own Vektor drawing (`vector_map.preview_image`, its "Original" groups), black and white. Manifest key `maps`.
+  `pack` also writes `<package>.<type>.bilo` per complete type (`maptype.json`, tiles, checksums).
+- Changes from the plan: a separate `maps` command for a complete package instead of `fetch --maps` (S1's `fetch`
+  is unchanged); one "Hent løbspakke" button takes both the package and its map files (the app sees which it is); no
+  "no map here" line (a blank area shows blank).
+- iPad (app 0.6.0): map type buttons in the top bar when there is more than one type; the choice is remembered; place,
+  scale and marks stay. A map file must belong to the stored package (its `created` and area); a map file before the
+  package, another package's file, a cut-off file and a changed byte are refused. "Mere" lists the types with a delete
+  button each. Importing the same package again keeps its map files; another package removes them. On a narrow
+  (upright) screen the top bar takes two rows.
+- Tests: `test_s7_maptypes.py`, `test_s7_cli.py`, `test_s7_pack.py`; full quick suite 452 passed, 2 skipped;
+  `ipad/tests.html` 89 passed; browser checks S4, S5 and S7 (`tools/s7_browser_check.js`, 23 checks, screenshots in
+  `out/s7/`) passed. No slow tests in S7.
+- `security-reviewer` (T1-T9): no high or medium findings. Fixed with tests: L1 a package folder named like a type file
+  is refused; L2 a `maps` folder that is a link is refused; L3 more map file checks in `ipad/tests.html`; L4 a broken
+  fetch time in the manifest is not read. Parked: L5 tile places are not limited to the package area. `pip-audit` and
+  `gitleaks` were not run (not installed here; no new dependencies).
+- Not verified: real Datafordeler answers for DTK50 and DTK100, the Vektor drawing time for 100 x 100 km, real sizes,
+  and anything on the iPad. Målebordsblade: not built.

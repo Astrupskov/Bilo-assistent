@@ -347,3 +347,13 @@ def test_vector_fetch_box_has_a_margin():
     box = maptypes.vector_bbox(t, *maptypes.vector_block_of(b))
     assert box[0] <= b.bbox[0] - maptypes.VECTOR_MARGIN_M and box[3] >= b.bbox[3] + maptypes.VECTOR_MARGIN_M
     assert box[2] - box[0] <= 50_000
+
+
+def test_a_broken_fetch_time_in_the_manifest_is_not_read(tmp_path, wms):
+    folder = _package(tmp_path)
+    m = package.read_manifest(folder)
+    m["maps"] = {"dtk100": {"fetch_seconds": "nan"}}
+    package._write_manifest(folder, m)
+    s = fetch_type(folder, TYPES["dtk100"], FAKE_KEY)
+    e = package.read_manifest(folder)["maps"]["dtk100"]
+    assert s.complete and isinstance(e["fetch_seconds"], float) and e["fetch_seconds"] < 60

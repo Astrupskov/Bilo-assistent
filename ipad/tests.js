@@ -1208,6 +1208,21 @@ test("S7 checkMapType: unknown types, other grids, levels and counts are refused
   throwsCode("UNKNOWN_PART", () => pkg().checkMapType(with_({ type: "vektor" }), s, MAIN()));   // tiles are dtk50
 });
 
+test("S7 scanTar (security review L3): limits, PNG headers, duplicates and cut-off map type files", () => {
+  const big = new Uint8Array(4096);
+  big.set(header("maptype.json", pkg().LIMITS.maptype + 1), 0);
+  throwsCode("TOO_BIG", () => typeScan(big));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", "GIF89a"]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", png(100, 30000, 30000)]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(makeTar([["maptype.json", "{}"], ["maptype.json", "{}"]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", png(40)],
+    ["tiles/dtk50_L0_1_1.png", png(40)]])));
+  const bytes = typeTar();
+  throwsCode("CUT", () => typeScan(bytes.subarray(0, bytes.length - 1024)));
+  throwsCode("UNKNOWN_PART", () => typeScan(makeTar([["maptype.json", "{}"], ["checksums.json", "{}"],
+    ["tiles/dtk50_L0_1_1.png", png(40)]])));
+});
+
 const failed = results.filter((r) => !r.ok);
 const list = document.getElementById("results");
 for (const r of results) {

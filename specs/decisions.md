@@ -68,3 +68,9 @@
   `pack` stays a plain packer; re-running `intersections` needs no fetch and no key.
 - 2026-12-19 (agent; confirm): after the S8 security review, the look ahead stops where the road only goes on with a
   turn sharper than 60° (the car's road ends there); the road file is at most 100 MiB.
+- 2026-12-19 (product owner): S7 plan approved: one .bilo file per extra map type; no separate iPad storage test, the
+  first real import is the test. Build what does not need the målebordsblade now.
+- 2026-12-19 (agent; confirm): S7 map types get levels 0-2 (1.25-5 m; DTK100 only its own 5 m), fetched in 2,048 px
+  blocks with the coarser levels made on the PC; Vektor is Bilo-Kort's black-and-white "Original"; a `maps` command adds
+  the types to a complete package; the same "Hent løbspakke" button takes the map files.
+

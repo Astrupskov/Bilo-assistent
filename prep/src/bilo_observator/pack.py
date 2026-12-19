@@ -206,6 +206,13 @@ def _type_members(folder, manifest, t, entry):
     """The members of a map type's file: maptype.json and its tiles, checked (T1, T2)."""
     d = maptypes.type_folder(folder, t)
     tiles = []
+    # T2 (S7 security review L2): the type's folder must really be inside the package (no link or junction on the way)
+    try:
+        inside = d.resolve().is_relative_to(folder.resolve()) and d.resolve() == folder.resolve() / d.relative_to(folder)
+    except OSError:
+        inside = False
+    if not inside and d.exists():
+        raise PackError(f"the map folder {d} is a link to another place; only folders inside the package are packed")
     if d.is_dir() and not d.is_symlink():
         for p in d.iterdir():
             m = TYPE_TILE_NAME.fullmatch(p.name)
@@ -268,6 +275,11 @@ def pack_package(folder, *, clock=time.monotonic):
         raise PackError(f"the race package {folder} is not complete; run `fetch` again until it finishes")
     if not _regular(folder / package.MANIFEST):
         raise PackError(f"the manifest of {folder} is a link, not a file")
+    # S7 security review L1: <folder>.<type>.bilo must never be another package's main file
+    for name in maptypes.TYPES:
+        if folder.name.lower().endswith(f".{name}"):
+            raise PackError(f"the package folder name {folder.name} ends in .{name}, which is kept for map type "
+                            "files; rename the folder")
     names, tiles, skipped, left_out = _members(folder, manifest)
     counts = manifest.get("tiles")
     expected = counts.get("total") if isinstance(counts, dict) else None

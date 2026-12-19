@@ -124,3 +124,19 @@ def test_pack_prints_the_type_files(pkg, capsys):
     assert cli.main(["pack", "--package", str(pkg)]) == 0
     out = capsys.readouterr().out
     assert "Map types" in out and "trial.dtk100.bilo" in out
+
+
+def test_a_folder_named_like_a_type_file_is_refused(tmp_path):
+    folder = tmp_path / "packages" / "trial.dtk50"
+    make_package(folder, white(1024, 1024), 300, 300)
+    with pytest.raises(pack.PackError, match="ends in .dtk50"):
+        pack.pack_package(folder)
+
+
+def test_a_linked_maps_folder_is_refused(pkg, tmp_path):
+    _add(pkg, "dtk100")
+    outside = tmp_path / "elsewhere"
+    (pkg / "maps").rename(outside)
+    (pkg / "maps").symlink_to(outside)
+    with pytest.raises(pack.PackError, match="link to another place"):
+        pack.pack_package(pkg)

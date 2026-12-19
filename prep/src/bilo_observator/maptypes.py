@@ -358,7 +358,9 @@ def fetch_type(folder, t, api_key, *, progress=None, stop=None, clock=time.monot
                            f"{free / 1e9:,.1f} GB free")
 
     old = (m.get("maps") or {}).get(t.name) if isinstance(m.get("maps"), dict) else None
-    previous = float(old.get("fetch_seconds", 0) or 0) if isinstance(old, dict) else 0.0
+    v = old.get("fetch_seconds") if isinstance(old, dict) else None
+    previous = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 \
+        else 0.0                                  # S7 security review L4: a broken entry is not read
     start = clock()
     _save_entry(folder, t, _manifest_entry(t, per_level, total, _bytes_on_disk(folder, t), previous, False))
     todo_set = set(todo)
