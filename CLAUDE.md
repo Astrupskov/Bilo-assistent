@@ -44,7 +44,7 @@ merges, pushes) and `specs/threat-model.md` (security checks). Read `specs/workf
 - **Network:** tests never use the network (`prep/tests/conftest.py` blocks sockets); mock the HTTP layer
   (`orens.fetch.wms.urlopen` for tiles).
 - **To the iPad via OneDrive (standard, product owner 2026-12-19):** every `.bilo` file `pack` writes (the package
-  and every map type file) is also copied to `<OneDrive>\Bilo-pakker` (`prep/src/bilo_observator/onedrive.py`), which
+  and every map type file) is also copied to `<OneDrive>\Bilo-Assistent` (`prep/src/bilo_observator/onedrive.py`), which
   the iPad keeps downloaded. Any new command or story that makes files for the iPad sends them the same way; never
   copy anything else there. Tests never touch the real OneDrive.
 - **Location:** GPS data stays on the iPad; the app sends nothing anywhere (threat model T4).

@@ -1,8 +1,8 @@
 """Every `.bilo` file `pack` writes is also copied to one fixed OneDrive folder (product owner, 2026-12-19).
 
 The product owner sets that folder to download on the iPad (OneDrive app), so "Hent løbspakke" finds the newest
-files there in the Files app with no cable and no manual copy. The folder is `<OneDrive>\\Bilo-pakker`; `<OneDrive>` is the
-folder the OneDrive client names in the `OneDrive` environment variable on Windows.
+files there in the Files app with no cable and no manual copy. The folder is `<OneDrive>\\Bilo-Assistent` (name
+chosen by the product owner); `<OneDrive>` is the folder the OneDrive client names in the `OneDrive` environment variable on Windows.
 
 Only the files `pack` wrote are copied, under their own names (threat model T2). A race package holds map data and
 nothing else: no key (T3) and no location (T4). Each copy is written to a temporary file with an unpredictable name
@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-FOLDER_NAME = "Bilo-pakker"
+FOLDER_NAME = "Bilo-Assistent"
 # Set by the OneDrive client on Windows: the default account first, then a personal or a work account.
 ENV_NAMES = ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
 CHUNK = 8 * 2 ** 20
@@ -33,7 +33,7 @@ class Copied:
 
 
 def default_folder(environ=None):
-    """`<OneDrive>\\Bilo-pakker`, or None when no OneDrive folder is set up on this PC."""
+    """`<OneDrive>\\Bilo-Assistent`, or None when no OneDrive folder is set up on this PC."""
     environ = os.environ if environ is None else environ
     for name in ENV_NAMES:
         root = environ.get(name, "").strip()

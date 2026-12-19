@@ -74,7 +74,7 @@
   blocks with the coarser levels made on the PC; Vektor is Bilo-Kort's black-and-white "Original"; a `maps` command adds
   the types to a complete package; the same "Hent løbspakke" button takes the map files.
 - 2026-12-19 (product owner): standard for every package: `pack` always copies every `.bilo` file it writes (the
-  package and each map type file) to `<OneDrive>\Bilo-pakker`; the product owner sets that folder to download on
+  package and each map type file) to `<OneDrive>\Bilo-Assistent`; the product owner sets that folder to download on
   the iPad. `--onedrive FOLDER` picks another folder, `--no-onedrive` skips the copy. The copy goes to the product
   owner's own OneDrive only; the package holds map data, no key and no location.
 

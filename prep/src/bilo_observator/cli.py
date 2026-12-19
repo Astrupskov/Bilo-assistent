@@ -320,7 +320,7 @@ def _pack(args):
 
 
 def _to_onedrive(args, paths):
-    """Standard (product owner, 2026-12-19): every packed file also goes to <OneDrive>\\Bilo-pakker for the iPad."""
+    """Standard (product owner, 2026-12-19): every packed file also goes to <OneDrive>\\Bilo-Assistent for the iPad."""
     from . import onedrive
     if args.no_onedrive:
         print("Not copied to OneDrive (--no-onedrive). Copy the files to the iPad and choose them under "
@@ -385,12 +385,12 @@ def build_parser():
     k = sub.add_parser("pack", help="pack a finished race package into one .bilo file for the iPad (offline)",
                        description="Write a complete race package (tiles, and the intersections and objects when "
                                    "they are there) as one file <package>.bilo next to the folder, for the iPad app's "
-                                   "\"Hent løbspakke\", and copy them to <OneDrive>\\Bilo-pakker for the iPad. "
+                                   "\"Hent løbspakke\", and copy them to <OneDrive>\\Bilo-Assistent for the iPad. "
                                    "Works offline.")
     k.add_argument("--package", required=True, help="the race package folder (fetched completely)")
     d = k.add_mutually_exclusive_group()
     d.add_argument("--onedrive", metavar="FOLDER", help="copy the packed files to this folder instead of the "
-                   "standard <OneDrive>\\Bilo-pakker")
+                   "standard <OneDrive>\\Bilo-Assistent")
     d.add_argument("--no-onedrive", action="store_true", help="do not copy the packed files to OneDrive")
     k.set_defaults(func=_pack)
     return p
