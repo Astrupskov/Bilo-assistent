@@ -7,6 +7,7 @@ Only fixed names go in (threat model T2), in this order, so the iPad finds the m
 early:
     manifest.json
     intersections/intersections.json      (S2, when the manifest has "intersections")
+    roads/roads.bin                        (S8, when the manifest has "roads")
     objects/index.json, objects/objects.bin  (S3, when the manifest's "objects" entry is complete)
     tiles/kort25_L<level>_<col>_<row>.png  coarse levels first
     checksums.json                         (S5) a SHA-256 for every 8 MiB piece of the file before this member
@@ -39,7 +40,8 @@ RECORD = 20 * BLOCK          # tarfile pads the end of the file to whole records
 # The same limits as the iPad's import (ipad/pkglib.js LIMITS), so a package `pack` accepts is never refused there.
 TILE_MAX_BYTES = tile_max_bytes(TILE_PX, TILE_PX)
 PART_MAX_BYTES = {"manifest.json": package.MANIFEST_MAX_BYTES, "intersections/intersections.json": 64 * 2 ** 20,
-                  "objects/index.json": 2 ** 20, "objects/objects.bin": 500 * 2 ** 20}
+                  "objects/index.json": 2 ** 20, "objects/objects.bin": 500 * 2 ** 20,
+                  "roads/roads.bin": 200 * 2 ** 20}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # S5: the iPad copies the file in 8 MiB steps and checks each step against these (S4 security review: a bit flip in
@@ -50,6 +52,7 @@ PART_MAX_BYTES[CHECKSUMS] = 2 ** 20
 
 TILE_NAME = re.compile(r"kort25_L([0-5])_(\d{1,6})_(\d{1,6})\.png")
 INTERSECTIONS = "intersections/intersections.json"
+ROADS = "roads/roads.bin"
 OBJECTS = ("objects/index.json", "objects/objects.bin")
 
 
@@ -96,6 +99,8 @@ def _members(folder, manifest):
     left_out = []
     if isinstance(manifest.get("intersections"), dict) and _regular(folder / INTERSECTIONS):
         names.append(INTERSECTIONS)
+    if isinstance(manifest.get("roads"), dict) and _regular(folder / ROADS):
+        names.append(ROADS)
     objects = manifest.get("objects")
     if isinstance(objects, dict):
         if objects.get("complete") is True and all(_regular(folder / n) for n in OBJECTS):
