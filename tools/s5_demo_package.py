@@ -35,6 +35,9 @@ OBJECTS = [   # (type name, shape, vertices)
     ("Bygning", "corners", [(260, 90), (280, 90), (280, 110), (260, 110)]),
     ("Levende hegn", "line", [(100, -100), (400, -100)]),          # crosses a cell edge: two parts, one object
     ("Sti", "line", [(450, 0), (450, 400)]),
+    ("Vandløb/grøft", "line", [(-1500, 250), (1500, 250)]),        # crosses the path at (450, 250); ends far away
+    ("Højdekurve", "line", [(250, 170), (350, 170)]),               # a contour: never a landmark
+    ("Trægruppe", "point", [(310, 160)]),                           # 14 m from checkpoint 2: too near to show
     ("Skov", "corners", [(-900, 900), (-700, 900), (-700, 1100)]),  # far away
 ]
 CHECKPOINTS = [
@@ -116,28 +119,46 @@ def write_objects(folder, bbox):
             for j in range(idx.grid.rows) for i in range(idx.grid.cols) for p in idx.cell(i, j)], types
 
 
-def _nearest_on(p, verts, shape):
-    if shape != "line":
-        return min(((math.dist(p, v), v) for v in verts))
-    best = None
-    for a, b in zip(verts, verts[1:]):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
-        q = (a[0] + t * dx, a[1] + t * dy)
-        if best is None or math.dist(p, q) < best[0]:
-            best = (math.dist(p, q), q)
-    return best
+NEVER = {"Højdekurve"}       # product owner, 2026-12-18
+MIN_M, MAX_M = 20, 2000
+
+
+def _landmarks():
+    """(key, name, place) of every landmark: points, area corners, line ends, and where two lines cross (the demo's
+    lines are straight, so they have no bends)."""
+    out = []
+    lines = []
+    for n, (name, shape, verts) in enumerate(OBJECTS):
+        if name in NEVER:
+            continue
+        if shape == "line":
+            out += [(f"o{n}", name, verts[0]), (f"o{n}", name, verts[-1])]
+            lines.append((n, name, verts))
+        else:
+            out += [(f"o{n}", name, v) for v in verts]
+    for a in range(len(lines)):
+        for b in range(a + 1, len(lines)):
+            (na, A, (p1, p2)), (nb, B, (p3, p4)) = lines[a], lines[b]
+            den = (p2[0] - p1[0]) * (p4[1] - p3[1]) - (p2[1] - p1[1]) * (p4[0] - p3[0])
+            if den == 0:
+                continue
+            t = ((p3[0] - p1[0]) * (p4[1] - p3[1]) - (p3[1] - p1[1]) * (p4[0] - p3[0])) / den
+            u = ((p3[0] - p1[0]) * (p2[1] - p1[1]) - (p3[1] - p1[1]) * (p2[0] - p1[0])) / den
+            if 0 < t < 1 and 0 < u < 1:
+                q = (p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1]))
+                out.append((f"x{na}_{nb}", f"{A} × {B}", q))
+    return out
 
 
 def expected_at(cp):
-    """The 3 nearest objects at a checkpoint, worked out from OBJECTS directly (not from the index)."""
+    """The 3 nearest landmarks at a checkpoint, one per object, worked out from OBJECTS directly (not the index)."""
     p = cp["at"]
-    found = []
-    for name, shape, verts in OBJECTS:
-        d, q = _nearest_on(p, verts, shape)
-        if d <= 2000:
-            found.append((d, name, q))
-    found.sort()
+    best = {}
+    for key, name, q in _landmarks():
+        d = math.dist(p, q)
+        if MIN_M <= d <= MAX_M and (key not in best or d < best[key][0]):
+            best[key] = (d, name, q)
+    found = sorted(best.values())
     rows = []
     for d, name, q in found[:3]:
         bearing = math.degrees(math.atan2(q[0] - p[0], q[1] - p[1])) % 360

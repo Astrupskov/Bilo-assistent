@@ -26,6 +26,7 @@
 
   <div class="bar">
     <span id="gps-status" class="gps-status">Venter på GPS ...</span>
+    <div id="scales" class="scales" role="group" aria-label="Målestok"></div>
     <button id="follow" hidden>Følg bilen</button>
     <button id="more-open" class="quiet">Mere</button>
   </div>
@@ -35,6 +36,12 @@
       <span id="since-label" class="label">Fra kryds</span>
       <span id="since-value" class="value">–</span>
     </div>
+    <div class="tc">
+      <span class="label">Siden tidskontrol</span>
+      <span id="tc-value" class="tc-value">–</span>
+      <button id="tc-reset" class="tc-button">Tidskontrol</button>
+    </div>
+    <p id="tc-note" class="note"></p>
     <ol id="objects" class="objects">
       <li hidden><span class="name"></span><span class="angle"></span><span class="dist"></span></li>
       <li hidden><span class="name"></span><span class="angle"></span><span class="dist"></span></li>
@@ -65,6 +72,19 @@
         <button id="delete" class="quiet">Slet løbspakke</button>
       </div>
       <p class="msg" role="status" data-import-msg></p>
+    </section>
+
+    <section>
+      <h3>Målestok</h3>
+      <p>Denne streg skal være 20 mm. Mål den med en lineal.</p>
+      <div id="test-line" class="test-line"></div>
+      <div class="buttons">
+        <label for="measured">Jeg målte</label>
+        <input id="measured" class="mm" type="text" inputmode="decimal" autocomplete="off"> mm
+        <button id="measured-save">Ret målestokken</button>
+        <button id="measured-reset" class="quiet">Som fra start</button>
+      </div>
+      <p id="scale-msg" class="msg" role="status"></p>
     </section>
 
     <section>

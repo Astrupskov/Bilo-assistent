@@ -61,7 +61,11 @@ async function panel(page) {
     note: document.getElementById("measure-note").textContent,
     unsure: document.getElementById("measure").classList.contains("unsure"),
     rotation: document.getElementById("map").__map.getView().getRotation(),
-    marks: document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures().length,
+    marks: document.getElementById("map").__map.getLayers().item(2).getSource().getFeatures().length,
+    track: (() => {
+      const g = document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures()[0].getGeometry();
+      return g ? g.getCoordinates().length : 0;
+    })(),
   }));
 }
 
@@ -161,6 +165,34 @@ function comparePanel(name, p, cp) {
     const [lon, lat] = proj4(PKG.UTM32N, "EPSG:4326", p);
     return { latitude: lat, longitude: lon };
   }, xy);
+  // Scales (round 2): the default is 1:10.000 at 132 points per inch; the test line is 20 mm = 103.9 points.
+  const res = () => page.evaluate(() => document.getElementById("map").__map.getView().getResolution());
+  check("the map starts at 1:10.000", Math.abs((await res()) - 10000 * 0.0254 / 132) < 1e-6, String(await res()));
+  await page.click("#scales button[data-scale='5000']");
+  check("1:5.000 shows 20 mm as 100 m", Math.abs((await res()) * 20 / 25.4 * 132 - 100) < 1e-6, String(await res()));
+  await page.click("#more-open");
+  const lineW = () => page.evaluate(() => document.getElementById("test-line").getBoundingClientRect().width);
+  check("the test line is 20 mm at 132 points per inch", Math.abs((await lineW()) - 103.937) < 0.05, String(await lineW()));
+  await shot(page, "1b-test-line.png");
+  await page.fill("#measured", "16,2");
+  await page.click("#measured-save");
+  check("a measured 16,2 mm corrects the line and the scale",
+    Math.abs((await lineW()) - 128.32) < 0.05 && Math.abs((await res()) - 5000 * 0.0254 / 162.963) < 1e-5,
+    `${await lineW()} ${await res()}`);
+  await page.click("#measured-reset");
+  check("'Som fra start' sets it back", Math.abs((await lineW()) - 103.937) < 0.05);
+  await page.click("#more-close");
+  await page.click("#scales button[data-scale='10000']");
+
+  // Time control at the start of the drive, once the car is there (the step from the old place is a jump).
+  await context.setGeolocation(Object.assign(await toLatLon(EXPECTED.route[0]), { accuracy: 4 }));
+  await page.waitForTimeout(600);
+  await page.click("#tc-reset");
+
+  // Record the tour: the driven track is drawn behind the car.
+  await page.click("#more-open");
+  await page.click("#record");
+  await page.click("#more-close");
   const route = EXPECTED.route;
   const cps = EXPECTED.checkpoints;
   let cpNext = 0;
@@ -179,20 +211,35 @@ function comparePanel(name, p, cp) {
         check(`checkpoint ${cpNext + 1}: the map stays north up`, p.rotation === 0, String(p.rotation));
         check(`checkpoint ${cpNext + 1}: 3 objects and the last ${cp.since_kind} marked on the map`, p.marks === 7,
           String(p.marks));
+        check(`checkpoint ${cpNext + 1}: the driven track is drawn behind the car`, p.track > 10, String(p.track));
         await shot(page, `${cpNext + 2}-checkpoint-${cpNext + 1}.png`);
         cpNext++;
       }
     }
   }
   check("both checkpoints reached", cpNext === cps.length);
+  await page.waitForTimeout(1200);
+  const tcText = (await page.textContent("#tc-value")).trim();
+  check("time control: about 850 m driven, 0 min", Math.abs(metres(tcText.split(" · ")[0]) - 850) <= 10 &&
+    tcText.endsWith("· 0 min"), tcText);
+  check("time control: sure after a drive without GPS gaps",
+    !(await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure"))) &&
+    (await page.textContent("#tc-note")).trim() === "");
+  await page.click("#tc-reset");
+  await page.waitForTimeout(1200);
+  check("'Tidskontrol' starts it again", (await page.textContent("#tc-value")).trim() === "0 m · 0 min",
+    await page.textContent("#tc-value"));
 
   check("there is no button that turns the map", (await page.$("#rotate")) === null);
 
   // An inaccurate reading greys the numbers (T9).
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 45 }));
   await page.waitForTimeout(800);
+  await page.waitForTimeout(400);                 // the time control is shown again every second
   let p = await panel(page);
   check("an unsure position greys the measurements", p.unsure && p.note.includes("Usikker position"), p.note);
+  check("an unsure position greys the time control too",
+    await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure")));
   await shot(page, "5-unsure.png");
 
   // Portrait iPad.
@@ -200,6 +247,19 @@ function comparePanel(name, p, cp) {
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 4 }));
   await page.waitForTimeout(800);
   await shot(page, "6-portrait.png");
+
+  // After the app is closed and opened again, driving in between is missing: the time control says so (H1).
+  await page.reload();
+  await page.waitForSelector("#measure:not([hidden])", { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  check("time control after a restart is unsure, with a note",
+    await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure")) &&
+    (await page.textContent("#tc-note")).includes("kan mangle"), await page.textContent("#tc-note"));
+  await page.click("#tc-reset");
+  await page.waitForTimeout(1200);
+  check("'Tidskontrol' makes it sure again",
+    !(await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure"))) &&
+    (await page.textContent("#tc-note")).trim() === "");
 
   const real = problems.filter((x) => !x.includes("ol.js.map"));
   check("no errors in the console (CSP or script)", real.length === 0, real.join(" | "));

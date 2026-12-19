@@ -5,7 +5,7 @@
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.1";
 
 function $(id) {
   return document.getElementById(id);
@@ -81,6 +81,8 @@ async function openPackage(c) {
     view.destroy();
     view = null;
   }
+  // The new package gets a new tracker that starts at 0 m: keep the time control's metres so far.
+  if (tc) tc = { t0: tc.t0, metres: timeControlMetres(), base: 0, breaks: 0, unsure: timeControlUnsure() };
   measures = null;
   $("measure").hidden = true;
   current = c;
@@ -90,7 +92,9 @@ async function openPackage(c) {
   const dir = await navigator.storage.getDirectory();
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
-  view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; });
+  view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; },
+    MEASURE.resolutionFor(scale, ppi));
+  view.showTrack(trackXy);
   await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
 }
@@ -166,6 +170,7 @@ $("follow").addEventListener("click", () => { if (view) view.followCar(); });
 let lastFix = null;
 let recording = false;
 let track = [];
+let trackXy = [];        // the recorded positions in EPSG:25832, drawn on the map behind the car
 let wakeLock = null;
 
 const GPS_ERRORS = {
@@ -189,6 +194,11 @@ function onPosition(pos) {
     track.push({ t: lastFix.t, lat: lastFix.lat, lon: lastFix.lon, acc: lastFix.acc, speed: lastFix.speed,
       heading: lastFix.heading });
     showTrack();
+    const txy = PKG.toUtm(proj4, c.latitude, c.longitude);
+    if (txy) {
+      trackXy.push(txy);
+      if (view) view.showTrack(trackXy);
+    }
   }
   if (view) {
     const xy = PKG.toUtm(proj4, c.latitude, c.longitude);
@@ -270,7 +280,7 @@ function sliceText(file, part) {
 }
 
 async function openMeasures(c, index, file) {
-  const m = { tracker: null, objects: null, error: false };
+  const m = { tracker: null, objects: null, error: false, landmarks: new Map() };
   let ix = null;
   try {
     if (index.files.intersections) {
@@ -321,11 +331,16 @@ async function nextLookup() {
     if (m.objects) {
       const grid = m.objects.grid();
       for (let round = 0; round < 6; round++) {
-        const r = MEASURE.searchObjects(grid, (i, j) => m.objects.cached(i, j), xy, MEASURE.C.OBJECTS,
-          MEASURE.C.OBJECT_MAX_M);
+        const r = MEASURE.searchObjects(grid, (i, j) => m.landmarks.get(`${i}_${j}`), xy, MEASURE.C.OBJECTS,
+          MEASURE.C.OBJECT_MAX_M, MEASURE.C.OBJECT_MIN_M);
         found = r.objects;
         if (!r.missing.length) break;
-        for (const [i, j] of r.missing) await m.objects.load(i, j);
+        for (const [i, j] of r.missing) {
+          const parts = await m.objects.load(i, j);
+          if (m.landmarks.size >= 200) m.landmarks.delete(m.landmarks.keys().next().value);
+          m.landmarks.set(`${i}_${j}`, MEASURE.landmarks(parts, m.objects.meta.types,
+            OBJREADER.cellSW(m.objects.meta, i, j), grid.cell));
+        }
       }
     }
   } catch (err) {
@@ -373,7 +388,7 @@ function showMeasures(r, sure) {
       li.hidden = true;
       return;
     }
-    const name = m.objects.meta.types[o.type] || "Kortting";
+    const name = MEASURE.landmarkName(o.types, m.objects.meta.types);
     const angle = st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : "–";
     setRow(li, name, angle, MEASURE.distText(o.d));
     li.classList.toggle("angle-unsure", st.headingKnown && !st.headingSure);
@@ -384,10 +399,105 @@ function showMeasures(r, sure) {
   if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
   if (m.error) notes.push("Løbspakkens kryds og kortting kan ikke læses.");
   else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
-  else if (!found.length) notes.push("Ingen kortting inden for 2 km.");
+  else if (!found.length) notes.push("Ingen kortting mellem 20 m og 2 km.");
   show("measure-note", notes.join(" "));
   if (view) view.showMeasures({ objects: found, event: st.event }, sure);
 }
+
+// ---------- Fixed scales and the 20 mm test line (product owner, 2026-12-18) ----------
+
+function storedNumber(key, ok, fallback) {
+  const v = Number(localStorage.getItem(key));
+  return ok(v) ? v : fallback;
+}
+
+let scale = storedNumber("bilo-scale", (v) => MEASURE.SCALES.includes(v), MEASURE.DEFAULT_SCALE);
+let ppi = storedNumber("bilo-ppi", MEASURE.okPpi, MEASURE.DEFAULT_PPI);
+
+function applyScale() {
+  for (const b of $("scales").children) b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === scale));
+  $("test-line").style.width = `${MEASURE.pointsFor(20, ppi)}px`;
+  if (view) view.setResolution(MEASURE.resolutionFor(scale, ppi));
+}
+
+for (const s of MEASURE.SCALES) {
+  const b = document.createElement("button");
+  b.textContent = MEASURE.scaleText(s);
+  b.dataset.scale = String(s);
+  b.addEventListener("click", () => {
+    scale = s;
+    localStorage.setItem("bilo-scale", String(s));
+    applyScale();
+  });
+  $("scales").appendChild(b);
+}
+
+$("measured-save").addEventListener("click", () => {
+  const mm = Number(String($("measured").value).replace(",", "."));
+  const next = MEASURE.correctedPpi(ppi, 20, mm);
+  if (next === null) {
+    show("scale-msg", MEASURE.correctedPpi(MEASURE.DEFAULT_PPI, 20, mm) === null
+      ? "Skriv det, du målte, i millimeter (mellem 10 og 40)."
+      : "Stregen kan ikke rettes mere. Tryk på \"Som fra start\" og mål igen.");
+    return;
+  }
+  ppi = next;
+  localStorage.setItem("bilo-ppi", String(ppi));
+  $("measured").value = "";
+  show("scale-msg", "Målestokken er rettet. Mål stregen igen: nu skal den være 20 mm.");
+  applyScale();
+});
+
+$("measured-reset").addEventListener("click", () => {
+  ppi = MEASURE.DEFAULT_PPI;
+  localStorage.removeItem("bilo-ppi");
+  show("scale-msg", "Målestokken er sat som fra start.");
+  applyScale();
+});
+applyScale();
+
+// ---------- Time control (product owner, 2026-12-18) ----------
+// Metres driven and minutes since the last press of "Tidskontrol"; kept if the app is closed and opened again.
+
+let tc = null;           // {t0 (ms), metres (before this tracker), base and breaks (tracker's at start or reset), unsure}
+
+// Metres driven while the app was closed, in a GPS gap or at a jump are missing: then the time control is unsure
+// (security review H1, 2026-12-19).
+function loadTimeControl() {
+  const v = MEASURE.parseTimeControl(localStorage.getItem("bilo-tidskontrol"), Date.now());
+  tc = v ? { t0: v.t0, metres: v.metres, base: 0, breaks: 0, unsure: true } : null;
+}
+
+function timeControlMetres() {
+  return tc ? tc.metres + ((measures ? measures.tracker.state().driven : 0) - tc.base) : 0;
+}
+
+function timeControlUnsure() {
+  return Boolean(tc && (tc.unsure || (measures && measures.tracker.state().breaks > tc.breaks)));
+}
+
+function showTimeControl() {
+  show("tc-value", tc ? MEASURE.timeControlText(timeControlMetres(), Date.now() - tc.t0) : "–");
+  const unsure = timeControlUnsure() || Boolean(lastMeasure && !lastMeasure.sure);
+  $("tc-value").classList.toggle("tc-unsure", Boolean(tc) && unsure);
+  show("tc-note", tc && timeControlUnsure() ? "Tidskontrollens meter kan mangle noget: GPS'en var væk, eller appen var lukket." : "");
+}
+
+function saveTimeControl() {
+  if (tc) {
+    localStorage.setItem("bilo-tidskontrol",
+      JSON.stringify({ t0: tc.t0, metres: timeControlMetres(), unsure: timeControlUnsure() }));
+  }
+}
+
+$("tc-reset").addEventListener("click", () => {
+  const st = measures ? measures.tracker.state() : null;
+  tc = { t0: Date.now(), metres: 0, base: st ? st.driven : 0, breaks: st ? st.breaks : 0, unsure: false };
+  saveTimeControl();
+  showTimeControl();
+});
+loadTimeControl();
+setInterval(() => { showTimeControl(); saveTimeControl(); }, 1000);
 
 // ---------- Track recorder (from S0) ----------
 
@@ -432,6 +542,8 @@ $("record").addEventListener("click", () => {
   recording = !recording;
   if (recording) {
     track = [];
+    trackXy = [];
+    if (view) view.showTrack(trackXy);
     showTrack();
     show("duration", "–");
     show("gap", "–");

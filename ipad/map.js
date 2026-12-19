@@ -9,26 +9,34 @@
 (function (root) {
   const DOT_SURE = "#1565c0";
   const DOT_UNSURE = "#8a8a8a";
-  const EXTRA_ZOOM = 0.5;       // one step closer than level 0 (1.25 m/px shown at 0.625 m/px)
 
   const OBJ_COLOUR = "#c2185b";
 
   let registered = false;
 
+  const RING_PX = 16;
+
+  // A ring around the point, so the map symbol stays visible inside it, with the number just beside the ring
+  // (product owner, 2026-12-18).
   function objectStyle(n, sure) {
     const colour = sure ? OBJ_COLOUR : DOT_UNSURE;
-    return new ol.style.Style({
-      image: new ol.style.Circle({
-        radius: 11, fill: new ol.style.Fill({ color: colour }), stroke: new ol.style.Stroke({ color: "#fff", width: 2 }),
+    return [
+      new ol.style.Style({
+        image: new ol.style.Circle({ radius: RING_PX, stroke: new ol.style.Stroke({ color: "#fff", width: 6 }) }),
       }),
-      text: new ol.style.Text({ text: String(n), fill: new ol.style.Fill({ color: "#fff" }), font: "bold 13px sans-serif" }),
-    });
+      new ol.style.Style({
+        image: new ol.style.Circle({ radius: RING_PX, stroke: new ol.style.Stroke({ color: colour, width: 3 }) }),
+        text: new ol.style.Text({
+          text: String(n), font: "bold 17px sans-serif", offsetX: RING_PX + 9, offsetY: -RING_PX + 2,
+          fill: new ol.style.Fill({ color: colour }), stroke: new ol.style.Stroke({ color: "#fff", width: 4 }),
+        }),
+      }),
+    ];
   }
 
+  // A thin line from the car to the ring, in the ring's colour.
   function lineStyle(sure) {
-    return new ol.style.Style({
-      stroke: new ol.style.Stroke({ color: sure ? OBJ_COLOUR : DOT_UNSURE, width: 2, lineDash: [6, 5] }),
-    });
+    return new ol.style.Style({ stroke: new ol.style.Stroke({ color: sure ? OBJ_COLOUR : DOT_UNSURE, width: 2 }) });
   }
 
   function eventStyle() {
@@ -66,7 +74,8 @@
 
   // target: the map element. pkg: checked manifest (pkglib.checkManifest). index: {tiles: {key: [offset, size]}}.
   // file: the stored package (a File from OPFS). onFollowChange(following) is called when follow mode changes.
-  function create(target, pkg, index, file, onFollowChange) {
+  // scaleRes: metres per screen point of the chosen scale (MEASURE.resolutionFor).
+  function create(target, pkg, index, file, onFollowChange, scaleRes) {
     register();
     const projection = ol.proj.get("EPSG:25832");
     const grid = PKG.tileGrid(pkg);
@@ -95,31 +104,37 @@
 
     const [minx, miny, maxx, maxy] = pkg.area;
     const margin = 2000;
-    const resolutions = grid.resolutions.concat([grid.resolutions[grid.resolutions.length - 1] * EXTRA_ZOOM]);
+    // Fixed scales only (product owner, 2026-12-18): the app sets the resolution; nothing zooms by hand.
     const view = new ol.View({
       projection,
-      resolutions,
-      constrainResolution: true,
-      constrainOnlyCenter: true,   // the centre stays near the area; every level can be shown, even for a small area
+      constrainOnlyCenter: true,   // the centre stays near the area
       extent: [minx - margin, miny - margin, maxx + margin, maxy + margin],
       center: [(minx + maxx) / 2, (miny + maxy) / 2],
-      resolution: grid.resolutions[Math.max(0, grid.resolutions.length - 2)],
+      resolution: scaleRes,
     });
 
     const accuracy = new ol.Feature();
     const dot = new ol.Feature();
     const position = new ol.layer.Vector({ source: new ol.source.Vector({ features: [accuracy, dot] }) });
+    // The driven track while a tour is recorded (product owner, 2026-12-18): a line that grows behind the car.
+    const trackLine = new ol.Feature();
+    trackLine.setStyle(new ol.style.Style({
+      stroke: new ol.style.Stroke({ color: "rgba(21, 101, 192, 0.75)", width: 5, lineCap: "round", lineJoin: "round" }),
+    }));
+    const trackLayer = new ol.layer.Vector({ source: new ol.source.Vector({ features: [trackLine] }) });
     const marks = new ol.source.Vector();
     const marksLayer = new ol.layer.Vector({ source: marks });
 
     const map = new ol.Map({
       target,
-      layers: [new ol.layer.Tile({ source, preload: 1 }), marksLayer, position],
+      layers: [new ol.layer.Tile({ source, preload: 1 }), trackLayer, marksLayer, position],
       view,
       // The north arrow shows only when the map is turned; it never turns the map back by itself (S5).
-      controls: ol.control.defaults.defaults({ attribution: false, rotate: false }),
-      // North is always up: two fingers do not turn the map (product owner, 2026-12-18).
-      interactions: ol.interaction.defaults.defaults({ altShiftDragRotate: false, pinchRotate: false }),
+      controls: ol.control.defaults.defaults({ attribution: false, rotate: false, zoom: false }),
+      // North is always up and the scale is fixed: two fingers, the wheel and double taps neither turn nor zoom
+      // the map (product owner, 2026-12-18). Dragging still moves it.
+      interactions: ol.interaction.defaults.defaults({ altShiftDragRotate: false, pinchRotate: false,
+        pinchZoom: false, mouseWheelZoom: false, doubleClickZoom: false, shiftDragZoom: false, keyboard: false }),
     });
 
     target.__map = map;      // read by tools/s4_browser_check.js only
@@ -169,8 +184,12 @@
         marks.clear();
         if (!last) return;
         const features = [];
+        const ringM = RING_PX * view.getResolution();
         (m.objects || []).forEach((o, k) => {
-          const line = new ol.Feature(new ol.geom.LineString([last.xy, o.at]));
+          const d = Math.hypot(o.at[0] - last.xy[0], o.at[1] - last.xy[1]);
+          const f = d > ringM ? (d - ringM) / d : 0;
+          const end = [last.xy[0] + f * (o.at[0] - last.xy[0]), last.xy[1] + f * (o.at[1] - last.xy[1])];
+          const line = new ol.Feature(new ol.geom.LineString([last.xy, end]));
           line.setStyle(lineStyle(sure));
           const ring = new ol.Feature(new ol.geom.Point(o.at));
           ring.setStyle(objectStyle(k + 1, sure));
@@ -184,6 +203,13 @@
         marks.addFeatures(features);
       },
       // Grid degrees, or null while the direction is not known.
+      setResolution(res) {
+        view.setResolution(res);
+      },
+      // xys: the recorded positions in EPSG:25832, oldest first; an empty list removes the line.
+      showTrack(xys) {
+        trackLine.setGeometry(xys.length > 1 ? new ol.geom.LineString(xys) : undefined);
+      },
       markUnsure() {
         dot.setStyle(styles(false).dot);
         accuracy.setStyle(styles(false).circle);

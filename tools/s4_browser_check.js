@@ -90,7 +90,9 @@ async function centreTile(page) {
   // Havdrup (55.55 N, 12.1 E) = 695546.4, 6160361.7: level-0 tile 461/405, level 1 tile 230/202.
   check("map follows the car (centre on the GPS position)",
     Math.abs(t.centre[0] - 695546.4) < 1 && Math.abs(t.centre[1] - 6160361.7) < 1, JSON.stringify(t.centre));
-  check("centre tile is level 1, 230/202", t.res === 2.5 && t.x === 230 && t.y === 202, JSON.stringify(t));
+  // S5 round 2: fixed scales; the default 1:10.000 at 132 points per inch shows level-1 tiles (2.5 m per pixel).
+  check("centre tile is level 1, 230/202", Math.abs(t.res - 1.92424) < 1e-4 && t.z === 4 && t.x === 230 && t.y === 202,
+    JSON.stringify(t));
   check("follow button hidden while following", await page.isHidden("#follow"));
 
   // A fresh but inaccurate fix.
@@ -108,18 +110,28 @@ async function centreTile(page) {
   check("outside the area is said", (await status(page)).includes("uden for løbspakkens område"), await status(page));
   await context.setGeolocation(HAVDRUP);
 
-  // Zoom in to level 0 and past it, then out to level 5, by hand (wheel): following stops.
-  await page.mouse.move(512, 400);
-  await page.mouse.wheel(0, -300);
+  // S5 round 2: the scale buttons choose the tiles: 1:1.000 shows level 0, 1:20.000 level 2. The wheel does not zoom.
+  await page.click("#scales button[data-scale='1000']");
   await page.waitForTimeout(800);
   let z = await centreTile(page);
-  await shot(page, "3-level0-by-hand.png");
-  check("wheel zooms in to level 0 tiles", z.res <= 1.25, JSON.stringify(z));
+  await shot(page, "3-level0-at-1000.png");
+  check("1:1.000 shows level 0 tiles", z.z === 5 && Math.abs(z.res - 0.192424) < 1e-5, JSON.stringify(z));
+  await page.mouse.move(512, 400);
+  await page.mouse.wheel(0, 600);
+  await page.waitForTimeout(600);
+  check("the wheel does not zoom", Math.abs((await centreTile(page)).res - 0.192424) < 1e-5);
+  // Moving the map by hand (drag) stops following.
+  await page.mouse.move(512, 400);
+  await page.mouse.down();
+  await page.mouse.move(400, 300, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(400);
   check("moving the map by hand shows the follow button", await page.isVisible("#follow"));
-  for (let i = 0; i < 10; i++) { await page.mouse.wheel(0, 300); await page.waitForTimeout(350); }
+  await page.click("#scales button[data-scale='20000']");
+  await page.waitForTimeout(800);
   z = await centreTile(page);
-  await shot(page, "4-level5.png");
-  check("zoomed out to level 5", z.res === 40, JSON.stringify(z));
+  await shot(page, "4-at-20000.png");
+  check("1:20.000 shows level 2 tiles", z.z === 3 && Math.abs(z.res - 3.84848) < 1e-4, JSON.stringify(z));
 
   // Follow mode comes back 2 minutes after the last touch (fake clock).
   await page.clock.runFor(60 * 1000);
@@ -131,7 +143,7 @@ async function centreTile(page) {
   // A stale fix turns grey (no new reading for more than 5 s: the clock ran 2 minutes).
   const stale = await status(page);
   check("stale fix shown as unsure", stale.startsWith("Usikker position"), stale);
-  await page.mouse.wheel(0, -600);
+  await page.click("#scales button[data-scale='10000']");
   await page.waitForTimeout(800);
   await shot(page, "5-unsure-position.png");
 

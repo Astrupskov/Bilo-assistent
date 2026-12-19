@@ -32,3 +32,5 @@
   pattern); the product owner may want them to refuse instead.
 - S5: in "Drej med bilen" mode the car could sit lower on the screen, so more of the road ahead is shown.
 - S5/S6: both counters at once (since intersection and since turn), or a manual reset button.
+
+- Check tools (security review L4, 2026-12-19): record the Playwright version the browser checks were run with.

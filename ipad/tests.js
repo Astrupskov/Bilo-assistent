@@ -475,12 +475,63 @@ test("angles: ahead, right, left, behind and across north", () => {
   eq(M().angleText(0.4), "Ligeud");
 });
 
-test("distText rounds to 5 m", () => {
-  eq(M().distText(83), "85 m");
-  eq(M().distText(82.4), "80 m");
-  eq(M().distText(1), "0 m");
-  eq(M().distText(1247.6), "1.250 m");
-  eq(M().distText(1999), "2.000 m");
+test("distText in whole metres with a thousands point", () => {
+  eq(M().distText(83), "83 m");
+  eq(M().distText(82.4), "82 m");
+  eq(M().distText(0.4), "0 m");
+  eq(M().distText(1247.6), "1.248 m");
+  eq(M().distText(12345), "12.345 m");
+});
+
+test("scales: 20 mm on the map at 1:10.000 is 200 m, and 20 mm on the screen", () => {
+  // 1:10.000 at 132 points per inch: 10000 * 0.0254 / 132 m per point.
+  near(M().resolutionFor(10000, 132), 1.92424, 1e-5);
+  const pts = M().pointsFor(20, 132);
+  near(pts, 103.937, 1e-3);                                  // 20 mm = 103.9 points on a 132 ppi screen
+  near(pts * M().resolutionFor(10000, 132), 200, 1e-9);      // ... which is 200 m on the ground at 1:10.000
+  near(M().pointsFor(20, 132) * M().resolutionFor(1000, 132), 20, 1e-9);
+  eq(M().SCALES.join(","), "1000,2000,5000,10000,20000");
+  eq(M().scaleText(20000), "1:20.000");
+  eq(M().scaleText(1000), "1:1.000");
+});
+
+test("scales: the 20 mm test line corrects the screen's points per inch", () => {
+  // Drawn at 132 ppi but measured 16.2 mm (an iPad mini: 163 ppi): 132 * 20 / 16.2 = 162.96.
+  near(M().correctedPpi(132, 20, 16.2), 162.963, 1e-3);
+  eq(M().correctedPpi(132, 20, 20), 132);
+  eq(M().correctedPpi(132, 20, 5), null);
+  eq(M().correctedPpi(132, 20, 45), null);
+  eq(M().correctedPpi(132, 20, NaN), null);
+});
+
+test("scales: repeated corrections stop at the range read back from storage (security review L2)", () => {
+  const once = M().correctedPpi(132, 20, 40);
+  eq(once, 66);
+  eq(M().correctedPpi(once, 20, 40), null);         // 33 ppi would be thrown away at the next start
+  eq(M().correctedPpi(400, 20, 10), null);          // 800 ppi
+  eq(M().okPpi(132), true);
+  eq(M().okPpi(Infinity), false);
+  eq(M().okPpi(Number(null)), false);
+});
+
+test("time control: the stored value is checked (security review L3)", () => {
+  const now = 1.8e12;
+  eq(M().parseTimeControl(null, now), null);
+  eq(M().parseTimeControl("garbage", now), null);
+  eq(M().parseTimeControl('{"t0":"1","metres":5}', now), null);
+  eq(M().parseTimeControl('{"t0":1000,"metres":-1}', now), null);
+  eq(M().parseTimeControl('{"t0":1000,"metres":1e400}', now), null);
+  eq(M().parseTimeControl(JSON.stringify({ t0: now + 3600000, metres: 5 }), now), null);
+  const v = M().parseTimeControl(JSON.stringify({ t0: now - 60000, metres: 850 }), now);
+  eq(v.t0, now - 60000);
+  eq(v.metres, 850);
+  eq(v.unsure, false);
+  eq(M().parseTimeControl(JSON.stringify({ t0: 1, metres: 0, unsure: true }), now).unsure, true);
+});
+
+test("time control text", () => {
+  eq(M().timeControlText(2345.4, 14 * 60000 + 59000), "2.345 m · 14 min");
+  eq(M().timeControlText(0, 0), "0 m · 0 min");
 });
 
 test("nearest point on a line: inside a segment and at an end", () => {
@@ -500,38 +551,87 @@ test("partDistance: point, line and area corners", () => {
   near(house.d, Math.hypot(20, 20), 1e-9);
 });
 
-test("nearestObjects: an object in two parts counts once; the right 3 of 10", () => {
-  const parts = [];
-  for (let k = 0; k < 10; k++) parts.push({ object: k, type: 1, shape: M().POINT, xy: [[k * 100 + 50, 0]] });
-  parts.push({ object: 7, type: 1, shape: M().POINT, xy: [[0, 10]] });      // object 7's other part, close by
-  const got = M().nearestObjects(parts, [0, 0], 3);
-  eq(got.map((o) => o.object).join(","), "7,0,1");
-  near(got[0].d, 10, 1e-9);
+const TYPES = ["Trægruppe", "Sti", "Vandløb/grøft", "Højdekurve", "Bygning"];
+const SW0 = [600000, 6200000];
+
+function lm(parts) {
+  return M().landmarks(parts, TYPES, SW0, 640);
+}
+
+function at(list) {
+  return list.map((c) => `${c.key}@${Math.round(c.at[0] - SW0[0])},${Math.round(c.at[1] - SW0[1])}`).sort().join(" ");
+}
+
+const P = (x, y) => [SW0[0] + x, SW0[1] + y];
+
+test("landmarks: points and area corners as they are", () => {
+  const got = lm([
+    { object: 1, type: 0, shape: M().POINT, xy: [P(10, 20)] },
+    { object: 2, type: 4, shape: M().CORNERS, xy: [P(100, 100), P(120, 100), P(120, 130)] },
+  ]);
+  eq(at(got), "o1@10,20 o2@100,100 o2@120,100 o2@120,130");
 });
 
-test("searchObjects: a nearer object in the neighbour cell beats one in the car's own cell", () => {
+test("landmarks: a line gives its ends and bends, never a place in the middle", () => {
+  // A path: straight east, a 90° bend, a 10° wiggle, then on to its end.
+  const got = lm([{ object: 3, type: 1, shape: M().LINE,
+    xy: [P(100, 100), P(200, 100), P(200, 200), P(210, 257), P(220, 300)] }]);
+  eq(at(got), "o3@100,100 o3@200,100 o3@220,300");
+});
+
+test("landmarks: an end where S3 cut the line at a cell edge is no end", () => {
+  const got = lm([{ object: 4, type: 2, shape: M().LINE, xy: [P(0, 300), P(300, 300), P(640, 310)] }]);
+  eq(at(got), "");
+  const got2 = lm([{ object: 4, type: 2, shape: M().LINE, xy: [P(50, 640), P(50, 400)] }]);
+  eq(at(got2), "o4@50,400");
+});
+
+test("landmarks: where two lines cross; contours never count", () => {
+  const got = lm([
+    { object: 5, type: 1, shape: M().LINE, xy: [P(0, 200), P(640, 200)] },            // path, cut at both ends
+    { object: 6, type: 2, shape: M().LINE, xy: [P(300, 0), P(300, 640)] },            // stream, cut at both ends
+    { object: 7, type: 3, shape: M().LINE, xy: [P(100, 100), P(500, 500)] },          // contour: crosses both
+    { object: 8, type: 3, shape: M().POINT, xy: [P(320, 320)] },
+  ]);
+  eq(at(got), "x5_6_600300_6200200@300,200");
+  eq(M().landmarkName(got[0].types, TYPES), "Sti × Vandløb/grøft");
+});
+
+test("nearestLandmarks: one per object, nothing nearer than 20 m, the right 3", () => {
+  const cands = lm([
+    { object: 1, type: 4, shape: M().CORNERS, xy: [P(10, 0), P(30, 0)] },     // a house: 10 m and 30 m corners
+    { object: 2, type: 0, shape: M().POINT, xy: [P(0, 15)] },                 // a tree 15 m away: not shown
+    { object: 3, type: 0, shape: M().POINT, xy: [P(0, 50)] },
+    { object: 4, type: 0, shape: M().POINT, xy: [P(0, 60)] },
+    { object: 5, type: 0, shape: M().POINT, xy: [P(0, 70)] },
+  ]);
+  const got = M().nearestLandmarks(cands, P(0, 0), 3, 20, 2000);
+  eq(got.map((o) => `${o.key}:${Math.round(o.d)}`).join(" "), "o1:30 o3:50 o4:60");
+});
+
+test("searchObjects: a nearer landmark in the neighbour cell beats one in the car's own cell", () => {
   const grid = { origin: [400000, 6420000], cell: 640, col0: 300, row0: 400, cols: 3, rows: 3 };
   // Car in the middle cell (1, 1), 10 m from its east edge.
   const x0 = 400000 + 301 * 640, y1 = 6420000 - 401 * 640;
   const car = [x0 + 630, y1 - 320];
   const cells = {
-    "1_1": [{ object: 1, type: 0, shape: M().POINT, xy: [[x0 + 330, y1 - 320]] }],        // 300 m west
-    "2_1": [{ object: 2, type: 0, shape: M().POINT, xy: [[x0 + 650, y1 - 320]] }],        // 20 m east
+    "1_1": [{ key: "o1", types: [0], at: [x0 + 330, y1 - 320] }],        // 300 m west
+    "2_1": [{ key: "o2", types: [0], at: [x0 + 670, y1 - 320] }],        // 40 m east
   };
-  const r = M().searchObjects(grid, (i, j) => cells[`${i}_${j}`] || [], car, 3, 2000);
-  eq(r.objects[0].object, 2);
-  near(r.objects[0].d, 20, 1e-6);
-  eq(r.objects[1].object, 1);
+  const r = M().searchObjects(grid, (i, j) => cells[`${i}_${j}`] || [], car, 3, 2000, 20);
+  eq(r.objects[0].key, "o2");
+  near(r.objects[0].d, 40, 1e-6);
+  eq(r.objects[1].key, "o1");
   eq(r.missing.length, 0);
-  const r2 = M().searchObjects(grid, (i, j) => (i === 1 && j === 1 ? cells["1_1"] : undefined), car, 3, 2000);
+  const r2 = M().searchObjects(grid, (i, j) => (i === 1 && j === 1 ? cells["1_1"] : undefined), car, 3, 2000, 20);
   eq(r2.missing.length, 8);
 });
 
 test("searchObjects: nothing further than the limit", () => {
   const grid = { origin: [400000, 6420000], cell: 640, col0: 0, row0: 0, cols: 20, rows: 20 };
   const car = [400000 + 5 * 640 + 320, 6420000 - 5 * 640 - 320];
-  const far = [{ object: 1, type: 0, shape: M().POINT, xy: [[car[0] + 2500, car[1]]] }];
-  const r = M().searchObjects(grid, (i, j) => (i === 9 && j === 5 ? far : []), car, 3, 2000);
+  const far = [{ key: "o1", types: [0], at: [car[0] + 2500, car[1]] }];
+  const r = M().searchObjects(grid, (i, j) => (i === 9 && j === 5 ? far : []), car, 3, 2000, 20);
   eq(r.objects.length, 0);
 });
 
@@ -631,12 +731,26 @@ test("counter: standing still with GPS jitter adds nothing", () => {
   eq(t.state().driven, before);
 });
 
+test("counter: a GPS jump is not counted as driving and makes the counter unsure", () => {
+  const t = new (M().Tracker)(ix([[0, 50, 4]]));
+  run(t, drive([[0, 0], [0, 200]], 10));
+  const before = t.state().driven;
+  t.update({ t: 1000000 + 21 * 1000, xy: [3000, 200], speed: null, course: null, sure: true });   // 2.8 km in 1 s
+  eq(t.state().driven, before);
+  eq(t.state().sinceSure, false);
+  eq(t.state().breaks, 1);                           // the time control turns unsure (security review H1)
+  const st = run(t, drive([[3000, 200], [3000, 300]], 10, { t0: 1000000 + 22 * 1000 }));
+  near(st.driven - before, 100, 1);
+});
+
 test("counter: a gap of more than 5 s makes it unsure until the next intersection", () => {
   const t = new (M().Tracker)(ix([[0, 50, 4], [0, 400, 4]]));
   run(t, drive([[0, 0], [0, 200]], 10));
   eq(t.state().sinceSure, true);
+  eq(t.state().breaks, 0);
   run(t, drive([[0, 260], [0, 300]], 10, { t0: 1000000 + 30 * 1000 }));
   eq(t.state().sinceSure, false);
+  eq(t.state().breaks, 1);
   const st = run(t, drive([[0, 300], [0, 500]], 10, { t0: 1000000 + 40 * 1000 }));
   eq(st.sinceSure, true);
   near(st.since, 100, 3);
