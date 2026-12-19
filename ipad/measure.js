@@ -5,8 +5,10 @@
 //
 // 1. Driving direction: the GPS course above COURSE_MIN_KMH, turned from true north to grid north; below it the
 //    last good direction is kept (S0 results). Without a GPS course, the direction of the last DIR_CHORD_M of track.
-// 2. Metres since the last road intersection (S2 points, passed within PASS_RADIUS_M) or turn (the track's direction
-//    changes by more than TURN_DEG within TURN_WINDOW_M).
+// 2. Metres since the last road intersection (S2 points, passed within PASS_RADIUS_M) or since the car left the road
+//    (S8, with the package's road lines: ROADS.C.OFF_ROAD_M). Turns no longer reset it (product owner, 2026-12-19);
+//    a turn (the track's direction changes by more than TURN_DEG within TURN_WINDOW_M) only makes a kept driving
+//    direction unsure.
 // 3. The 3 nearest landmarks on the map objects (S3 parts): a point object, an area corner, a line's end or bend,
 //    or where two lines cross; never a contour, never nearer than 20 m; an object counts once.
 
@@ -15,7 +17,7 @@
     COURSE_MIN_KMH: 10,     // ASSUMPTION - confirm (S0: course error 6° at 7-18 km/h, unusable below 7)
     MOVE_MIN_KMH: 2,        // below this the car stands still: GPS jitter is not counted as driving
     GAP_MS: 5000,
-    JUMP_KMH: 250,          // a step faster than this is a GPS jump, not driving: not counted, and seen as a gap           // a longer gap between readings (e.g. screen locked) makes the counter unsure (S0: 5 s)
+    JUMP_KMH: 250,          // a step faster than this is a GPS jump, not driving: not counted, and seen as a gap
     PASS_RADIUS_M: 20,      // ASSUMPTION - confirm: an intersection counts when the car comes this close
     PASS_FORGET_M: 40,      // a passed intersection can count again once the car is this far from it
     TURN_DEG: 30,           // overview: a turn is a direction change of more than 30° ...
@@ -23,13 +25,13 @@
     DIR_CHORD_M: 20,        // the track's direction is taken over this much driving (works at low speed too)
     CORNER_ARM_M: 15,       // a turn's place: the track point with the sharpest bend over +-15 m
     TURN_SETTLE_M: 20,      // driving after a turn is first seen, before its place is fixed
-    SAME_PLACE_M: 25,       // a turn this close (along the track) to a passed intersection is that intersection
     KEEP_TRACK_M: 300,      // track kept for the turn finder
     OBJECTS: 3,
     OBJECT_MAX_M: 2000,     // objects further away are not looked for
     OBJECT_MIN_M: 20,       // product owner, 2026-12-18: nearer points are not shown
     NEVER_TYPES: ["Højdekurve"],   // product owner, 2026-12-18: contours are never used
     BEND_DEG: 30,           // a bend in a line that counts as a landmark (as S3's area corners)
+    LEFT_AT_M: 10,          // S8: the place where the car left the road is its last reading this close to a road
     ROUND_M: 1,             // distances shown to 1 m (product owner, 2026-12-18; GPS itself is +-3-6 m, S0)
     MAX_INTERSECTIONS: 2000000,
   };
@@ -97,6 +99,11 @@
 
   function distText(m) {
     return `${thousands(roundDist(m))} m`;
+  }
+
+  // S8: "140 · 385 · 1.105 m" for the junctions ahead; "–" when there are none.
+  function aheadText(list) {
+    return list && list.length ? `${list.map((m) => thousands(roundDist(m))).join(" · ")} m` : "–";
   }
 
   // ---------- geometry ----------
@@ -317,10 +324,16 @@
   // ---------- the tracker: driving direction and metres since the last intersection or turn ----------
 
   // update(fix) with fix = {t (ms), xy, speed (m/s or null), course (grid degrees or null), sure}.
-  // state() = {heading, headingKnown, since, sinceKind ("kryds" | "sving" | null), sinceSure, event: {xy, kind}}.
+  // state() = {heading, headingKnown, headingSure, since, sinceKind ("kryds" | "vej" | null), sinceSure,
+  // event: {xy, kind}, offRoad, driven, breaks}. roads: a ROADS.Roads or null (an older package has none).
   class Tracker {
-    constructor(intersections) {
+    constructor(intersections, roads) {
       this.ix = intersections || null;
+      this.roads = roads || null;
+      this.lastOnRoad = null;     // S8: s of the last reading within OFF_ROAD_M of a road
+      this.lastClose = null;      // S8: s of the last reading within LEFT_AT_M of a road
+      this.offRoad = false;
+      this.turn = null;           // the last turn found: {s, xy} (makes a kept direction unsure; resets nothing)
       this.s = 0;                 // metres driven
       this.breaks = 0;            // GPS gaps and jumps so far: metres may be missing
       this.track = [];            // [{s, xy}] while moving
@@ -418,10 +431,26 @@
       this.turnSeenAt = null;
       this.noTurnBefore = s;
       if (!best) return;
-      const xy = this.pointAt(best.q);
-      if (this.event && this.event.kind === "kryds" && Math.abs(this.event.s - best.q) <= C.SAME_PLACE_M) return;
-      if (this.candidate && dist(this.candidate.xy, xy) <= C.SAME_PLACE_M) return;
-      this.setEvent(best.q, xy, "sving");
+      this.turn = { s: best.q, xy: this.pointAt(best.q) };
+    }
+
+    // S8: the car has left the road when it has been more than OFF_ROAD_M from every road for OFF_ROAD_AFTER_M of
+    // driving; the counter then starts at its last reading close to the road. Coming back onto a road resets nothing.
+    checkRoad(xy) {
+      if (!this.roads) return;
+      const R = root.ROADS.C;
+      const d = this.roads.distanceTo(xy, R.OFF_ROAD_M);
+      if (d <= R.OFF_ROAD_M) {
+        this.lastOnRoad = this.s;
+        if (d <= C.LEFT_AT_M) this.lastClose = this.s;
+        this.offRoad = false;
+        return;
+      }
+      if (this.offRoad || this.lastOnRoad === null || this.s - this.lastOnRoad < R.OFF_ROAD_AFTER_M) return;
+      this.offRoad = true;
+      const at = this.lastClose !== null && this.lastClose >= this.lastOnRoad - R.OFF_ROAD_M ? this.lastClose
+        : this.lastOnRoad;
+      this.setEvent(at, this.pointAt(at) || xy, "vej");
     }
 
     update(fix) {
@@ -450,6 +479,7 @@
           this.candidate = null;
           this.turnSeenAt = null;
           this.noTurnBefore = this.s;
+          this.lastOnRoad = this.lastClose = null;
           moving = true;
         } else if (moving) {
           this.s += step;
@@ -479,6 +509,7 @@
       if (moving) {
         this.passIntersections(fix.xy);
         this.findTurns();
+        this.checkRoad(fix.xy);
       }
       return this.state();
     }
@@ -488,7 +519,7 @@
     headingSure() {
       if (this.heading === null || this.headingGap) return false;
       if (this.turnSeenAt !== null && this.turnSeenAt > this.headingS) return false;
-      if (this.event && this.event.kind === "sving" && this.event.s > this.headingS) return false;
+      if (this.turn && this.turn.s > this.headingS) return false;
       const d = this.dirAt(this.s);
       return d === null || Math.abs(wrap180(d - this.heading)) <= C.TURN_DEG;
     }
@@ -505,6 +536,7 @@
         event: e ? { xy: e.xy, kind: e.kind } : null,
         driven: this.s,
         breaks: this.breaks,
+        offRoad: this.offRoad,
       };
     }
   }
@@ -567,7 +599,7 @@
   }
 
   root.MEASURE = {
-    SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, okPpi, parseTimeControl, scaleText, timeControlText,
+    SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, okPpi, parseTimeControl, scaleText, timeControlText, aheadText,
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
     nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,

@@ -660,27 +660,26 @@ test("counter: a straight 300 m road with an intersection at 100 m gives 200 m",
   eq(st.sinceSure, true);
 });
 
-test("counter: a 90° turn starts the counter at the corner (within 10 m)", () => {
+test("counter (S8): a 90° turn is found at the corner (within 10 m) but no longer starts the counter", () => {
   const t = new (M().Tracker)(null);
   const st = run(t, drive([[0, 0], [0, 150], [150, 150]], 10));
-  eq(st.sinceKind, "sving");
-  near(st.since, 150, 10);
-  near(st.event.xy[0], 0, 10); near(st.event.xy[1], 150, 10);
+  eq(st.sinceKind, null);
+  eq(st.since, null);
+  near(t.turn.xy[0], 0, 10); near(t.turn.xy[1], 150, 10);
 });
 
-test("counter: a slow 90° turn at 6 km/h also counts", () => {
+test("counter: a slow 90° turn at 6 km/h is also found", () => {
   const t = new (M().Tracker)(null);
   const st = run(t, drive([[0, 0], [0, 120], [-120, 120]], 1.7));
-  eq(st.sinceKind, "sving");
-  near(st.since, 120, 10);
+  eq(st.sinceKind, null);
+  near(t.turn.s, 120, 10);
 });
 
 test("counter: a gentle 20° bend is no turn", () => {
   const t = new (M().Tracker)(null);
   const a = 20 * Math.PI / 180;
-  const st = run(t, drive([[0, 0], [0, 200], [200 * Math.sin(a), 200 + 200 * Math.cos(a)]], 12));
-  eq(st.sinceKind, null);
-  eq(st.since, null);
+  run(t, drive([[0, 0], [0, 200], [200 * Math.sin(a), 200 + 200 * Math.cos(a)]], 12));
+  eq(t.turn, null);
 });
 
 test("counter: a turn at an intersection counts as the intersection", () => {
@@ -707,16 +706,15 @@ function noisy(fixes, metres, seed0) {
 test("counter: GPS noise of ±3 m on a straight 2 km road gives no turn (50 and 20 km/h)", () => {
   for (const speed of [14, 5.5]) {
     const t = new (M().Tracker)(null);
-    const st = run(t, noisy(drive([[0, 0], [300, 2000]], speed), 3));
-    eq(st.sinceKind, null);
+    run(t, noisy(drive([[0, 0], [300, 2000]], speed), 3));
+    eq(t.turn, null);
   }
 });
 
 test("counter: a 90° turn with ±3 m GPS noise is found within 15 m", () => {
   const t = new (M().Tracker)(null);
-  const st = run(t, noisy(drive([[0, 0], [0, 200], [200, 200]], 8), 3, 5));
-  eq(st.sinceKind, "sving");
-  near(st.since, 200, 15);
+  run(t, noisy(drive([[0, 0], [0, 200], [200, 200]], 8), 3, 5));
+  near(t.turn.s, 200, 15);
 });
 
 test("counter: standing still with GPS jitter adds nothing", () => {
@@ -911,6 +909,183 @@ test("objects: a broken part or a vertex outside its cell is refused", () => {
   code([[[0, 5, 0, [[1, 1]]]], []]);                             // no type 5
   code([[[0, 0, 3, [[1, 1]]]], []]);                             // no shape 3
   code([[[7, 0, 0, [[1, 1]]]], []]);                             // object number past the count
+});
+
+// ---------- S8: road lines, leaving the road, the junctions ahead ----------
+
+function RD() {
+  if (typeof ROADS === "undefined") throw new Error("roads.js not loaded");
+  return ROADS;
+}
+
+// roads.bin bytes, as prep/roadlines.py writes them: lines are [[x, y], ...] in metres; every line goes in every cell
+// of the grid its segments' boxes touch.
+function makeRoads(lines, origin, cols, rows) {
+  const o = origin || [-1000, -1000];
+  cols = cols || 5;
+  rows = rows || 5;
+  const cells = Array.from({ length: cols * rows }, () => []);
+  lines.forEach((ln, id) => {
+    const seen = new Set();
+    for (let k = 0; k + 1 < ln.length; k++) {
+      const c0 = Math.max(0, Math.floor((Math.min(ln[k][0], ln[k + 1][0]) - o[0]) / 640));
+      const c1 = Math.min(cols - 1, Math.floor((Math.max(ln[k][0], ln[k + 1][0]) - o[0]) / 640));
+      const r0 = Math.max(0, Math.floor((Math.min(ln[k][1], ln[k + 1][1]) - o[1]) / 640));
+      const r1 = Math.min(rows - 1, Math.floor((Math.max(ln[k][1], ln[k + 1][1]) - o[1]) / 640));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) seen.add(r * cols + c);
+    }
+    for (const c of [...seen].sort((a, b) => a - b)) cells[c].push(id);
+  });
+  const nv = lines.reduce((a, l) => a + l.length, 0);
+  const nr = cells.reduce((a, l) => a + l.length, 0);
+  const size = 64 + 4 * (lines.length + 1) + 8 * nv + 4 * (cols * rows + 1) + 4 * nr;
+  const b = new Uint8Array(size);
+  const dv = new DataView(b.buffer);
+  "BILOROAD".split("").forEach((ch, i) => { b[i] = ch.charCodeAt(0); });
+  [1, cols, rows, lines.length, nv, nr].forEach((v, i) => dv.setUint32(8 + 4 * i, v, true));
+  dv.setFloat64(32, o[0], true); dv.setFloat64(40, o[1], true); dv.setFloat64(48, 640, true);
+  let at = 64, start = 0;
+  dv.setUint32(at, 0, true); at += 4;
+  for (const l of lines) { start += l.length; dv.setUint32(at, start, true); at += 4; }
+  for (const l of lines) for (const p of l) {
+    dv.setInt32(at, Math.round((p[0] - o[0]) * 10), true); dv.setInt32(at + 4, Math.round((p[1] - o[1]) * 10), true); at += 8;
+  }
+  let cs = 0;
+  dv.setUint32(at, 0, true); at += 4;
+  for (const c of cells) { cs += c.length; dv.setUint32(at, cs, true); at += 4; }
+  for (const c of cells) for (const id of c) { dv.setUint32(at, id, true); at += 4; }
+  return b;
+}
+
+function roadsOf(lines) {
+  return new (RD().Roads)(makeRoads(lines));
+}
+
+test("roads: lines read back to a tenth of a metre; a box finds its lines", () => {
+  const r = roadsOf([[[0, 0], [100.04, 0], [100.04, 50]], [[-900, -900], [-890, -900]]]);
+  eq(r.lines, 2);
+  const p = r.xy(1);
+  near(p[0], 100, 0.051); near(p[1], 0, 1e-9);
+  eq([...r.linesNear([50, 0], 5)].join(","), "0");
+  eq([...r.linesNear([-895, -900], 5)].join(","), "1");
+  near(r.distanceTo([50, 12], 30), 12, 1e-9);
+  eq(r.distanceTo([50, 40], 30), Infinity);
+});
+
+test("roads: damaged files are refused", () => {
+  const good = makeRoads([[[0, 0], [100, 0]], [[0, 0], [0, 100]]]);
+  const bad = (change) => {
+    const b = good.slice();
+    change(b, new DataView(b.buffer));
+    try { new (RD().Roads)(b); } catch (e) { if (e.code === "BAD_ROADS") return; throw e; }
+    throw new Error("not refused");
+  };
+  bad((b) => { b[0] = 88; });                                           // magic
+  bad((b, dv) => dv.setUint32(8, 2, true));                             // format
+  bad((b, dv) => dv.setUint32(68, 1, true));                            // line 0 with one point
+  bad((b, dv) => dv.setUint32(b.length - 4, 7, true));                  // a ref to line 7 of 2
+  bad((b, dv) => dv.setFloat64(48, 500, true));                         // cell size
+  const longer = new Uint8Array(good.length + 4);
+  longer.set(good);
+  try { new (RD().Roads)(longer); throw new Error("not refused"); } catch (e) { eq(e.code, "BAD_ROADS"); }
+  new (RD().Roads)(good);
+});
+
+test("roads: the car is matched to the road going its way, also between two roads 15 m apart", () => {
+  const r = roadsOf([[[0, 0], [0, 500]], [[15, 0], [15, 500]], [[0, 200], [300, 200]]]);
+  const m = RD().match(r, [4, 100], 0);
+  eq(m.line, 0); eq(m.sign, 1); near(m.d, 4, 1e-9);
+  eq(RD().match(r, [11, 100], 180).line, 1);
+  eq(RD().match(r, [11, 100], 180).sign, -1);
+  eq(RD().match(r, [100, 203], 90).line, 2);
+  eq(RD().match(r, [100, 203], 30), null);            // the road goes east, the car north-east: more than 45°
+  eq(RD().match(r, [100, 240], 90), null);            // 40 m away
+  eq(RD().match(r, [4, 100], null), null);            // no direction yet
+});
+
+test("roads: the next 5 junctions on a straight road, along the road", () => {
+  // A road north with side roads every 100 m (split at the junctions, as GeoDanmark is).
+  const lines = [];
+  for (let y = 0; y < 800; y += 100) lines.push([[0, y], [0, y + 100]]);
+  for (let y = 100; y < 800; y += 100) lines.push([[0, y], [-200, y]]);
+  const r = roadsOf(lines);
+  const junctions = ix([1, 2, 3, 4, 5, 6, 7].map((k) => [0, 100 * k, 3]));
+  const got = RD().ahead(r, junctions, RD().match(r, [2, 30], 0));
+  eq(got.map(Math.round).join(","), "70,170,270,370,470");
+  eq(M().aheadText(got), "70 · 170 · 270 · 370 · 470 m");
+  eq(M().aheadText([]), "–");
+  eq(M().aheadText([1234.4]), "1.234 m");
+  // Driving south from y = 450: 50, 150, 250, 350 m back to the 4 junctions behind, then the road ends.
+  eq(RD().ahead(r, junctions, RD().match(r, [0, 450], 180)).map(Math.round).join(","), "50,150,250,350");
+});
+
+test("roads: at a T-junction the road goes on along the straightest way; at a dead end it stops", () => {
+  // North to a T at y = 200: east goes on with a 20° bend, west with 90°; then east ends after 300 m.
+  const a = 20 * Math.PI / 180;
+  const east = [200 + 300 * Math.cos(a) * Math.tan(a), 200 + 300 * Math.cos(a)];
+  const r = roadsOf([[[0, 0], [0, 200]], [[0, 200], [-300, 200]], [[0, 200], east], [[0, 600], [0, 700]]]);
+  const junctions = ix([[0, 200, 3], [0, 650, 3]]);
+  const got = RD().ahead(r, junctions, RD().match(r, [0, 50], 0));
+  eq(got.map(Math.round).join(","), "150");          // the T, then the end of the road: nothing more
+  const o = RD().onward(r, [0, 200], 0, { line: 0, sign: 1 });
+  eq(o.line, 2);
+});
+
+test("roads: a T on an unsplit road and a fork follow the road the car is on, or the straightest", () => {
+  // One unsplit road east with a side road ending on its inner vertex at x = 100 (S2 counts it).
+  const r = roadsOf([[[0, 0], [100, 0], [400, 0]], [[100, 0], [100, 200]]]);
+  const junctions = ix([[100, 0, 3]]);
+  eq(RD().ahead(r, junctions, RD().match(r, [20, 0], 90)).map(Math.round).join(","), "80");
+  // From the side road south onto the unsplit road: west 90°, east 90°: either, but just one, and not back north.
+  const m = RD().match(r, [100, 150], 180);
+  eq(RD().ahead(r, junctions, m).map(Math.round).join(","), "150");
+});
+
+test("roads: through a roundabout each junction counts once, the distances grow and the walk ends", () => {
+  // A square "roundabout" of 4 lines with an arm at each corner; the car comes in from the south.
+  const sq = [[0, 0], [30, 0], [30, 30], [0, 30]];
+  const lines = [];
+  for (let k = 0; k < 4; k++) lines.push([sq[k], sq[(k + 1) % 4]]);
+  lines.push([[0, -300], [0, 0]], [[30, 0], [330, 0]], [[30, 30], [30, 330]], [[0, 30], [-300, 30]]);
+  const r = roadsOf(lines);
+  const junctions = ix(sq.map((p) => [p[0], p[1], 3]));
+  const got = RD().ahead(r, junctions, RD().match(r, [0, -100], 0));
+  eq(Math.round(got[0]), 100);
+  eq(got.length >= 2 && got.length <= 4, true);
+  for (let k = 1; k < got.length; k++) eq(got[k] > got[k - 1], true);
+});
+
+test("counter (S8): leaving the road for 30 m starts the counter where the car left it; rejoining does not", () => {
+  const r = roadsOf([[[0, -500], [0, 500]]]);
+  const t = new (M().Tracker)(ix([[0, -400, 3]]), r);
+  run(t, drive([[0, -450], [0, 0]], 10));
+  eq(t.state().sinceKind, "kryds");
+  // Off east along a field track at y = 0.
+  let st = run(t, drive([[0, 0], [100, 0]], 10, { t0: 1000000 + 46 * 1000 }));
+  eq(st.offRoad, true);
+  eq(st.sinceKind, "vej");
+  near(st.since, 100, 11);
+  near(st.event.xy[0], 0, 11);
+  // Back onto the road and on north: still counting from where it left.
+  st = run(t, drive([[100, 0], [100, 100], [0, 100], [0, 300]], 10, { t0: 1000000 + 57 * 1000 }));
+  eq(st.offRoad, false);
+  eq(st.sinceKind, "vej");
+  near(st.since, 500, 15);
+});
+
+test("counter (S8): GPS noise next to the road does not count as leaving it", () => {
+  const r = roadsOf([[[0, -500], [0, 1500]]]);
+  const t = new (M().Tracker)(null, r);
+  const st = run(t, noisy(drive([[8, -450], [8, 1400]], 12), 6, 3));
+  eq(st.offRoad, false);
+  eq(st.sinceKind, null);
+});
+
+test("counter (S8): without road lines (an older package) nothing is said about leaving the road", () => {
+  const t = new (M().Tracker)(null, null);
+  const st = run(t, drive([[0, 0], [500, 0]], 10));
+  eq(st.offRoad, false);
+  eq(st.sinceKind, null);
 });
 
 const failed = results.filter((r) => !r.ok);
