@@ -9,7 +9,7 @@
 // S9: the buttons are in a panel at the right edge; the counter, the junctions ahead and the 3 map things are numbers
 // on the map; the box in the lower left corner holds only the time control and notes (product owner, 2026-12-19).
 
-const APP_VERSION = "0.7.0";
+const APP_VERSION = "0.7.1";
 
 function $(id) {
   return document.getElementById(id);

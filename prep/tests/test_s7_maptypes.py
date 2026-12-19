@@ -57,8 +57,9 @@ def _files(folder, t):
 
 def test_types_and_names():
     assert maptypes.parse_types(["VEKTOR", "dtk50"]) == [TYPES["dtk50"], TYPES["vektor"]]
-    with pytest.raises(MapTypeError, match="unknown map type hoeje"):
-        maptypes.parse_types(["hoeje"])
+    with pytest.raises(MapTypeError, match="unknown map type hoje"):
+        maptypes.parse_types(["hoje"])
+    assert [t.name for t in maptypes.parse_types(["LAVE", "hoeje"])] == ["hoeje", "lave"]
     assert maptypes.tile_name(TYPES["dtk50"], 1, 230, 202) == "dtk50_L1_230_202.png"
 
 
@@ -133,6 +134,32 @@ def test_dtk100_is_fetched_at_5_m(tmp_path, wms):
     box = [float(v) for v in q["BBOX"].split(",")]
     assert box[2] - box[0] == 2048 * 5.0
     assert all(n.startswith("dtk100_L2_") for n in _files(folder, TYPES["dtk100"]))
+
+
+@pytest.mark.parametrize("name, layer, host", [("hoeje", "dtk_hoeje_maalebordsblade", "HoejeMaalebordsblade"),
+                                               ("lave", "dtk_lave_maalebordsblade", "LaveMaalebordsblade")])
+def test_maalebordsblade_are_fetched_at_2_5_m_from_their_own_service(tmp_path, monkeypatch, name, layer, host):
+    from orens.fetch import wms as orens_wms
+    urls = []
+    fake = SizedWms()
+
+    def opener(url, timeout):
+        urls.append(url)
+        return fake(url, timeout)
+    monkeypatch.setattr(orens_wms, "urlopen", opener)
+    folder = _package(tmp_path)
+    t = TYPES[name]
+    s = fetch_type(folder, t, FAKE_KEY)
+    q = fake.requests[0]
+    assert q["LAYERS"] == layer and q["WIDTH"] == "2048"
+    box = [float(v) for v in q["BBOX"].split(",")]
+    assert box[2] - box[0] == 2048 * 2.5
+    assert box == list(maptypes.blocks(t, AREA)[0].bbox)                  # review L2: exactly the block, not snapped
+    assert all(abs(v / 2.0 - round(v / 2.0)) < 1e-9 for v in box)       # every edge on the 2.0 m grid
+    assert f"/{host}/" in urls[0]
+    names = _files(folder, t)
+    assert s.complete and names and all(n.startswith(f"{name}_L1_") or n.startswith(f"{name}_L2_") for n in names)
+    assert package.read_manifest(folder)["maps"][name]["grid"]["metres_per_pixel"] == {"1": 2.5, "2": 5.0}
 
 
 def test_coarse_levels_are_made_from_the_block(tmp_path, monkeypatch):
@@ -357,3 +384,95 @@ def test_a_broken_fetch_time_in_the_manifest_is_not_read(tmp_path, wms):
     s = fetch_type(folder, TYPES["dtk100"], FAKE_KEY)
     e = package.read_manifest(folder)["maps"]["dtk100"]
     assert s.complete and isinstance(e["fetch_seconds"], float) and e["fetch_seconds"] < 60
+
+
+def test_vektor_fetch_reports_progress_per_page_layer_and_block(tmp_path, monkeypatch, vector_area):
+    from orens.fetch import wms as orens_wms
+    features, _ = vector_area
+    monkeypatch.setattr(orens_wms, "urlopen", VectorWfs(features))
+    seen = []
+    fetch_type(_package(tmp_path), TYPES["vektor"], FAKE_KEY, vector_progress=seen.append)
+    vbs = {maptypes.vector_block_of(b) for b in maptypes.blocks(TYPES["vektor"], AREA)}
+    assert {p.blocks for p in seen} == {len(vbs)}
+    assert any(p.layer == "vejmidte" and p.features == 1 for p in seen)
+    done = [p for p in seen if p.layers_done == p.layers and p.layers > 0]
+    assert sorted({p.block for p in done}) == list(range(1, len(vbs) + 1))
+    assert all(b.seconds >= a.seconds for a, b in zip(seen, seen[1:]))
+
+
+def test_only_the_planned_resample_warning_is_hidden(tmp_path, monkeypatch):
+    """S7 step 2 security review L3: a different warning from the fetch still reaches the user."""
+    import warnings
+    import orens.fetch
+
+    def fake_fetch(bbox, out, key, **kw):
+        warnings.warn("2.5 m/px is not 2.0/n, so the server will resample (softer edges, more colors)", UserWarning)
+        warnings.warn("something else", UserWarning)
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(orens.fetch, "fetch_area", fake_fetch)
+    t = TYPES["hoeje"]
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(RuntimeError):
+            maptypes._raster_block(_package(tmp_path), t, maptypes.blocks(t, AREA)[0], FAKE_KEY)
+    assert [str(w.message) for w in seen] == ["something else"]
+
+
+def _fake_vector_fetch(monkeypatch, behave):
+    import orens.fetch
+    monkeypatch.setattr(orens.fetch, "fetch_vector", behave)
+
+
+def test_vektor_fetches_3_blocks_at_a_time_and_reports_from_one_thread_at_a_time(tmp_path, monkeypatch):
+    """Product owner, 2026-12-19: 3 vector blocks at the same time (GeoDanmark is the wait)."""
+    import threading
+    import time as _time
+    lock, running, most, inside = threading.Lock(), [0], [0], [0]
+
+    def fetch(bbox, out, key, progress=None, layer_progress=None, stop=None):
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        for layer in range(3):
+            layer_progress(layer, 3, "vejmidte", layer)
+            _time.sleep(0.02)
+            progress(layer + 1, 3)
+        with lock:
+            running[0] -= 1
+    _fake_vector_fetch(monkeypatch, fetch)
+    seen = []
+
+    def progress(p):
+        inside[0] += 1
+        assert inside[0] == 1                        # never two callbacks at once
+        seen.append(p)
+        _time.sleep(0.001)
+        inside[0] -= 1
+    stores = maptypes._VectorStores(_package(tmp_path), TYPES["vektor"], FAKE_KEY, None)
+    assert stores.fetch([(c, 0) for c in range(7)], progress) == 7
+    assert most[0] == maptypes.VECTOR_PARALLEL == 3
+    assert [p.fetched for p in seen if p.layers_done == p.layers and not p.layer] == list(range(1, 8))
+    assert all(b.seconds >= a.seconds for a, b in zip(seen, seen[1:]))
+
+
+def test_a_failing_vector_block_stops_the_others_and_its_error_is_raised(tmp_path, monkeypatch):
+    import threading
+    from orens.fetch import FetchError
+    started = []
+    lock = threading.Lock()
+
+    def fetch(bbox, out, key, progress=None, layer_progress=None, stop=None):
+        with lock:
+            started.append(bbox)
+            n = len(started)
+        if n == 1:
+            raise FetchError("server said no")
+        for _ in range(200):
+            if stop():
+                raise FetchError("stopped")
+            threading.Event().wait(0.005)
+    _fake_vector_fetch(monkeypatch, fetch)
+    stores = maptypes._VectorStores(_package(tmp_path), TYPES["vektor"], FAKE_KEY, None)
+    with pytest.raises(FetchError, match="server said no"):
+        stores.fetch([(c, 0) for c in range(9)])
+    assert len(started) <= 3                          # the queued blocks were not started

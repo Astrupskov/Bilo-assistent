@@ -73,6 +73,11 @@
 - 2026-12-19 (agent; confirm): S7 map types get levels 0-2 (1.25-5 m; DTK100 only its own 5 m), fetched in 2,048 px
   blocks with the coarser levels made on the PC; Vektor is Bilo-Kort's black-and-white "Original"; a `maps` command adds
   the types to a complete package; the same "Hent løbspakke" button takes the map files.
+- 2026-12-19 (agent; confirm): høje and lave målebordsblade at levels 1-2 (2.5 and 5 m, fetched at 2.5 m from their
+  2.0 m scans); on the iPad "Høje MB" and "Lave MB" (Bilo-Kort's short names).
+- 2026-12-19 (agent; confirm): with Bilo-Kort c427477, two corners at most 5 px apart that each turn less than 60° are
+  one corner (a 45° cut-off corner), so a wood's inner corner counts once.
+
 - 2026-12-19 (product owner): standard for every package: `pack` always copies every `.bilo` file it writes (the
   package and each map type file) to `<OneDrive>\Bilo-Assistent`; the product owner sets that folder to download on
   the iPad. `--onedrive FOLDER` picks another folder, `--no-onedrive` skips the copy. The copy goes to the product
@@ -83,3 +88,5 @@
 - 2026-12-19 (agent; confirm): S9 map things show direction and distance only (no name, no number 1-3); labels on the
   side away from the car, moved by a line or to the mark's other side to keep clear of other labels, marks and the car.
 - 2026-12-19 (product owner): S9 the angle beside a ring has no "H"/"V" ("45° · 320 m"); "Ligeud" and "Bagud" stay.
+- 2026-12-19 (product owner): S7 Vektor fetches 3 vector blocks (10 km) of GeoDanmark data at the same time; each block
+  is still one request at a time. The wait is the server (about 15 minutes per block, 5 % CPU).

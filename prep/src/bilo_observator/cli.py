@@ -254,9 +254,13 @@ def _maps(args):
     done = []
     try:
         for t in types:
-            print(f"{t.label}: {missing[t.name]:,} blocks to make", flush=True)
+            print(f"{t.label}: {missing[t.name]:,} blocks to make" + (
+                f". First the GeoDanmark data is fetched, {maptypes.VECTOR_PARALLEL} blocks at a time (it can take long; a line at least every "
+                f"{PRINT_EVERY_S:.0f} s), then the blocks are drawn" if t.kind == "vector" and missing[t.name] else ""),
+                flush=True)
+            _last_print["t"] = None
             s = maptypes.fetch_type(args.package, t, key, stop=lambda: _stop_requested(),
-                                    progress=_print_maps_progress)
+                                    progress=_print_maps_progress, vector_progress=_print_vector_progress)
             if not s.complete:
                 print(f"Stopped in {t.label}. Run the same command again to continue.")
                 return 3
@@ -285,11 +289,38 @@ def _maps(args):
     return 0
 
 
+PRINT_EVERY_S = 20.0             # S7: a progress line at least this often, so a long block never looks stuck
+_last_print = {"t": None}
+
+
+def _due(now, final=False):
+    last = _last_print["t"]
+    if final or last is None or now - last >= PRINT_EVERY_S:
+        _last_print["t"] = now
+        return True
+    return False
+
+
 def _print_maps_progress(p):
-    if p.done % 10 and p.done != p.total:
+    if not _due(p.seconds, p.done % 10 == 0 or p.done == p.total):
         return
     left = (p.total - p.done) * p.seconds / p.made if p.made else None
-    print(f"{p.done:,}/{p.total:,} blocks, about {_duration(left) if left is not None else '?'} left", flush=True)
+    print(f"{p.done:,}/{p.total:,} blocks made, about {_duration(left) if left is not None else '?'} left "
+          f"({_duration(p.seconds)} so far)", flush=True)
+
+
+def _print_vector_progress(p):
+    """S7: the Vektor's GeoDanmark fetch, one line at least every PRINT_EVERY_S and one when a block is done."""
+    block_done = p.layers_done == p.layers and not p.layer
+    if not _due(p.seconds, block_done):
+        return
+    if block_done:
+        print(f"Vektor data: {p.fetched} of {p.blocks} blocks fetched ({_duration(p.seconds)} so far)", flush=True)
+    else:
+        where = f"layer {p.layers_done + 1} of {p.layers}" + (f" ({p.layer}, {p.features:,} objects so far)"
+                                                               if p.layer else "")
+        print(f"Vektor data: {p.fetched} of {p.blocks} blocks fetched; block {p.block}: {where}, "
+              f"{_duration(p.seconds)} so far", flush=True)
 
 
 def _pack(args):
@@ -373,14 +404,14 @@ def build_parser():
                                    "road block is fetched.")
     i.add_argument("--package", required=True, help="the race package folder (made by `fetch`)")
     i.set_defaults(func=_intersections)
-    m = sub.add_parser("maps", help="add more map types (DTK50, DTK100, Vektor) to a race package",
+    m = sub.add_parser("maps", help="add more map types (DTK50, DTK100, Vektor, høje and lave målebordsblade) to a race package",
                        description="Fetch more map types for a complete race package's area, at the levels the iPad's "
                                    "scales need, into <package>/maps/<type>/. Vektor is drawn on the PC from GeoDanmark "
                                    "with Bilo-Kort's Vektor map. Stop with Ctrl+C; the same command continues later. "
                                    "Works offline once everything is there.")
     m.add_argument("--package", required=True, help="the race package folder (fetched completely)")
     m.add_argument("--types", nargs="+", required=True, metavar="TYPE",
-                   help="one or more of: dtk50 dtk100 vektor")
+                   help="one or more of: dtk50 dtk100 vektor hoeje lave")
     m.set_defaults(func=_maps)
     k = sub.add_parser("pack", help="pack a finished race package into one .bilo file for the iPad (offline)",
                        description="Write a complete race package (tiles, and the intersections and objects when "

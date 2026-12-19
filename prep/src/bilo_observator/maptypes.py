@@ -1,4 +1,4 @@
-"""More map types in the race package (S7): DTK50, DTK100 and Vektor next to the Kort25 (DTK25) tiles of S1.
+"""More map types in the race package (S7): DTK50, DTK100, Vektor and the høje and lave målebordsblade next to the Kort25 (DTK25) tiles of S1.
 
 Each type gets its own tiles in its own folder, on the same grid as S1 (origin `orens.fetch.tiles.GRID_ORIGIN`, tiles
 of 512 px, level k at 1.25 m x 2**k), but only at the levels the iPad's five scales (1:1.000-1:20.000) need:
@@ -9,7 +9,7 @@ per type; the rest of the manifest is kept as it is.
 
 The work is done in **blocks** of 4 x 4 tiles of a type's finest level (2,048 px), aligned to the grid, so one block
 always holds whole tiles of every level of the type:
-- Raster types (DTK50, DTK100) are fetched through Bilo-Kort's `orens.fetch.fetch_area` (same-host HTTPS, size and
+- Raster types (DTK50, DTK100, høje and lave målebordsblade) are fetched through Bilo-Kort's `orens.fetch.fetch_area` (same-host HTTPS, size and
   time limits, retries, the key removed from every error), one request of 2,048 x 2,048 px per block, into a GeoTIFF
   in `work/`; the block is cut into tiles, and the coarser levels are made from it on the PC (no extra requests).
 - Vektor is fetched through Bilo-Kort's `orens.fetch.fetch_vector` (GeoDanmark, every layer its Vektor map uses) in
@@ -22,8 +22,10 @@ import io
 import math
 import os
 import sqlite3
+import threading
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,6 +76,13 @@ TYPES = {
     "dtk50": MapType("dtk50", "DTK50", "raster", (0, 1, 2), "kort50", "Datafordeler WMS dtk_50 (Bilo-Kort kort50)"),
     "dtk100": MapType("dtk100", "DTK100", "raster", (2,), "kort100", "Datafordeler WMS dtk_100 (Bilo-Kort kort100)"),
     "vektor": MapType("vektor", "Vektor", "vector", (0, 1, 2), "", "GeoDanmark WFS drawn with Bilo-Kort's Vektor map"),
+    # S7 step 2: Bilo-Kort's høje (1842-1899) and lave (1901-1971) målebordsblade, scanned at 2.0 m per pixel.
+    # ASSUMPTION - confirm: levels 1-2 (2.5 and 5 m): a 1.25 m level would hold 2.5 times the pixels of the scan
+    # without more detail; 2.5 m loses a little of the 2.0 m scan.
+    "hoeje": MapType("hoeje", "Høje MB", "raster", (1, 2), "hoeje",
+                     "Datafordeler WMS dtk_hoeje_maalebordsblade (Bilo-Kort hoeje)"),
+    "lave": MapType("lave", "Lave MB", "raster", (1, 2), "lave",
+                    "Datafordeler WMS dtk_lave_maalebordsblade (Bilo-Kort lave)"),
 }
 
 
@@ -219,7 +228,8 @@ def _raster_block(folder, t, block, api_key):
     work.mkdir(parents=True, exist_ok=True)
     tif = work / f"block_{block.col}_{block.row}.tif"
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)    # a level-2 fetch of DTK100 is 5 m: the server resamples
+        # A målebordsblad (2.0 m) at 2.5 m: the server resamples, as planned; other warnings still show (review L3).
+        warnings.filterwarnings("ignore", message=r".* m/px is not .*so the server will resample", category=UserWarning)
         fetch_area(block.bbox, tif, api_key, series=t.series, mpp=t.fetch_mpp, tile_px=BLOCK_TILES * TILE_PX,
                    pause=0.0, with_png=False)
     try:
@@ -262,6 +272,21 @@ def _vector_ready(path):
         return False
 
 
+@dataclass(frozen=True)
+class VectorProgress:
+    block: int           # the vector block being fetched, counted from 1
+    blocks: int          # vector blocks to fetch in this run
+    layers_done: int     # GeoDanmark layers finished in this block
+    layers: int
+    layer: str           # the layer being fetched ("" when the block is done)
+    features: int        # features of that layer so far
+    seconds: float       # since the run started
+    fetched: int = 0     # vector blocks finished in this run
+
+
+VECTOR_PARALLEL = 3      # vector blocks fetched at the same time (product owner, 2026-12-19: GeoDanmark is the wait)
+
+
 class _VectorStores:
     """The open vector file of the current vector block (the blocks come row by row, so one is open at a time
     for 4 x 4 blocks along a row of vector blocks; a few are kept)."""
@@ -270,15 +295,60 @@ class _VectorStores:
         self.folder, self.t, self.api_key, self.stop = folder, t, api_key, stop
         self.open = {}
 
+    def fetch(self, vbs, progress=None, clock=time.monotonic, parallel=VECTOR_PARALLEL):
+        """Fetch the GeoDanmark data of the vector blocks `vbs` that are not on disk yet, `parallel` blocks at a time
+        (each with Bilo-Kort's fetch_vector, one request at a time within a block). progress(VectorProgress) after
+        each page and layer, from one thread at a time. The first error stops the other blocks and is raised."""
+        from orens.fetch import fetch_vector
+        todo = [vb for vb in vbs if not _vector_ready(vector_file(self.folder, self.t, *vb))]
+        if todo and not self.api_key:
+            raise MapTypeError("no Datafordeler API key: the Vektor data of this area is not fetched yet")
+        start = clock()
+        lock, failed = threading.Lock(), threading.Event()
+        fetched, first = [0], []
+
+        def report(k, done, n, layer, features):
+            if progress is not None:
+                with lock:
+                    progress(VectorProgress(k, len(todo), done, n, layer, features, clock() - start, fetched[0]))
+
+        def stopped():
+            return failed.is_set() or (self.stop is not None and self.stop())
+
+        def one(k, vb):
+            def layers(done, n):
+                if done == n:
+                    with lock:
+                        fetched[0] += 1
+                report(k, done, n, "", 0)
+
+            def pages(i, n, layer, features):
+                report(k, i, n, layer, features)
+            if failed.is_set():
+                return
+            try:
+                fetch_vector(vector_bbox(self.t, *vb), vector_file(self.folder, self.t, *vb), self.api_key,
+                             progress=layers, layer_progress=pages, stop=stopped)
+            except BaseException as e:
+                with lock:
+                    if not failed.is_set():
+                        first.append(e)        # the real error, not the others' "stopped"
+                        failed.set()
+                raise
+
+        with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+            for f in [pool.submit(one, k, vb) for k, vb in enumerate(todo, 1)]:
+                f.exception()
+        if first:
+            raise first[0]
+        return len(todo)
+
     def get(self, vb):
         if vb not in self.open:
             from orens import vector_store
-            from orens.fetch import fetch_vector
             path = vector_file(self.folder, self.t, *vb)
             if not _vector_ready(path):
-                if not self.api_key:
-                    raise MapTypeError("no Datafordeler API key: the Vektor data of this area is not fetched yet")
-                fetch_vector(vector_bbox(self.t, *vb), path, self.api_key, stop=self.stop)
+                self.fetch([vb])
             if len(self.open) >= 8:
                 self.close()
             self.open[vb] = vector_store.open_store(path)
@@ -327,8 +397,10 @@ def _default_free_bytes(folder):
 
 
 def fetch_type(folder, t, api_key, *, progress=None, stop=None, clock=time.monotonic, free_bytes=_default_free_bytes,
-               raster_block=_raster_block, draw_block=draw_vector_block):
+               raster_block=_raster_block, draw_block=draw_vector_block, vector_progress=None):
     """Fetch (and for Vektor draw) every missing block of map type `t` for the package in `folder`; Summary.
+    Vektor: the GeoDanmark data of every vector block still needed is fetched first (vector_progress(VectorProgress)
+    after each page and layer), then the blocks are drawn (progress as for the raster types).
     The package must be a complete S1 package (its area is used). MapTypeError (package, area, limits, disk space, no
     key while blocks are missing) comes before any request. FetchError (Bilo-Kort, key-free) or OSError end the run
     with the manifest entry marked incomplete; running it again continues. `stop()` is asked before each block."""
@@ -375,6 +447,10 @@ def fetch_type(folder, t, api_key, *, progress=None, stop=None, clock=time.monot
         return Summary(t.name, len(bl), made, total, size, seconds, complete)
 
     try:
+        if stores is not None and todo:
+            vbs = list(dict.fromkeys(vector_block_of(b) for b in todo))
+            if draw_block is draw_vector_block:            # a faked drawing (tests, demo) needs no data
+                stores.fetch(vbs, vector_progress, clock)
         for b in bl:
             if b in todo_set:
                 if stop is not None and stop():

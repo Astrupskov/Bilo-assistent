@@ -47,11 +47,13 @@
     dtk50: { label: "DTK50", levels: [0, 1, 2] },
     dtk100: { label: "DTK100", levels: [2] },
     vektor: { label: "Vektor", levels: [0, 1, 2] },
+    hoeje: { label: "Høje MB", levels: [1, 2] },     // S7 step 2: høje målebordsblade (1842-1899)
+    lave: { label: "Lave MB", levels: [1, 2] },      // lave målebordsblade (1901-1971)
   };
   const MAIN_TYPE = "dtk25";
   const MAIN_LABEL = "DTK25";
   const TYPE_FIXED_NAMES = { "maptype.json": "maptype", "checksums.json": "checksums" };
-  const TYPE_TILE_NAME = /^tiles\/(dtk50|dtk100|vektor)_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
+  const TYPE_TILE_NAME = /^tiles\/(dtk50|dtk100|vektor|hoeje|lave)_L([0-5])_(\d{1,6})_(\d{1,6})\.png$/;
 
   // Danish texts for the user, by error code. Plain words, no technical terms (CLAUDE.md).
   const TEXTS = {

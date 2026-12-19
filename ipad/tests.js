@@ -1155,7 +1155,10 @@ test("S7 classify: a map type file has its own fixed names and tile names", () =
   eq(pkg().classify("checksums.json", "maptype").kind, "checksums");
   const t = pkg().classify("tiles/vektor_L1_230_202.png", "maptype");
   eq(t.type, "vektor"); eq(t.level, 1); eq(t.key, "1_230_202");
-  for (const bad of ["manifest.json", "tiles/kort25_L0_1_1.png", "tiles/hoeje_L0_1_1.png", "objects/objects.bin",
+  const h = pkg().classify("tiles/hoeje_L2_115_101.png", "maptype");
+  eq(h.type, "hoeje"); eq(h.level, 2);
+  eq(pkg().classify("tiles/lave_L1_230_202.png", "maptype").type, "lave");
+  for (const bad of ["manifest.json", "tiles/kort25_L0_1_1.png", "tiles/hoje_L0_1_1.png", "objects/objects.bin",
     "tiles/dtk50_L0_1_1.png.tmp", "../maptype.json", "tiles/dtk50_L6_1_1.png"]) {
     throwsCode("UNKNOWN_PART", () => pkg().classify(bad, "maptype"));
   }
@@ -1182,6 +1185,15 @@ test("S7 checkMapType: a good map type file gives its grid", () => {
   eq(JSON.stringify(grid.resolutions), "[5,2.5,1.25]");
 });
 
+test("S7 checkMapType: the målebordsblade have levels 1 and 2 only", () => {
+  const doc = Object.assign(JSON.parse(JSON.stringify(MAPTYPE)), { type: "lave", label: "Lave MB", levels: [1, 2],
+    grid: { origin: [400000, 6420000], tile_px: 512, metres_per_pixel: { 1: 2.5, 2: 5 } } });
+  const s = typeScan(typeTar(doc, [["tiles/lave_L2_115_101.png", png(600)], ["tiles/lave_L1_230_202.png", png(900)]]));
+  const t = pkg().checkMapType(doc, s, MAIN());
+  eq(t.label, "Lave MB"); eq(JSON.stringify(pkg().tileGrid(t).resolutions), "[5,2.5]");
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(Object.assign({}, doc, { levels: [0, 1, 2] }), s, MAIN()));
+});
+
 test("S7 checkMapType: it must belong to the stored package", () => {
   const s = typeScan(typeTar());
   const with_ = (change) => Object.assign(JSON.parse(JSON.stringify(MAPTYPE)), change);
@@ -1196,7 +1208,7 @@ test("S7 checkMapType: it must belong to the stored package", () => {
 test("S7 checkMapType: unknown types, other grids, levels and counts are refused", () => {
   const s = typeScan(typeTar());
   const with_ = (change) => Object.assign(JSON.parse(JSON.stringify(MAPTYPE)), change);
-  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ type: "hoeje" }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ type: "hoje" }), s, MAIN()));
   throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ type: "__proto__" }), s, MAIN()));
   throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ format: 2 }), s, MAIN()));
   throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ levels: [0, 1] }), s, MAIN()));

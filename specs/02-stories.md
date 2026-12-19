@@ -9,9 +9,8 @@
 | S4 | Import the package, offline map, GPS position | ipad | built, waiting for review and the iPad checklist |
 | S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | merged 2026-12-19, waiting for a drive |
 | S6 | Test drive and adjustments | both | not started |
-| S7 | All 6 map types in the race package | both | planning in its own thread; waits for the målebordsblade in Bilo-Kort |
 | S8 | Counter from junctions and leaving the road; the next 5 junctions ahead | both | built, waiting for review and a drive |
-| S7 | More map types (DTK50, DTK100, Vektor; høje and lave målebordsblade later) and a map type choice | both | built without målebordsblade, waiting for review and a trial fetch |
+| S7 | More map types (DTK50, DTK100, Vektor, høje and lave målebordsblade) and a map type choice | both | merged 2026-12-19 without målebordsblade; step 2 (målebordsblade, Vektor progress) built, waiting for review |
 | S9 | Cleaner screen: buttons in a right panel, the numbers on the map, only the time control in the box | ipad | built, waiting for review and a drive |
 
 Scaffolding (repository, specs, empty prep CLI, iPad app shell): done 2026-11-20.
@@ -803,6 +802,22 @@ dele du kan kode nu imens vi venter?"); they are a small later step.
   `gitleaks` were not run (not installed here; no new dependencies).
 - Not verified: real Datafordeler answers for DTK50 and DTK100, the Vektor drawing time for 100 x 100 km, real sizes,
   and anything on the iPad. Målebordsblade: not built.
+
+**Step 2 (2026-12-19): målebordsblade and Vektor progress, built, waiting for review.**
+- Bilo-Kort c427477 has the høje and lave målebordsblade (series `hoeje`, `lave`, 2.0 m per pixel, own WMS
+  services). They are map types `hoeje` and `lave` (iPad: "Høje MB", "Lave MB"), levels 1-2 (2.5 and 5 m),
+  fetched at 2.5 m. ASSUMPTION - confirm: no 1.25 m level, which would hold 2.5 times the scan's pixels.
+  `prep/ORENS_COMMIT` moved to c427477.
+- The trial run on the product owner's PC (10 x 10 km): DTK50 1:00 (25 blocks, 7.0 MB), DTK100 0:17 (4 blocks,
+  1.7 MB); Vektor took about 15 minutes per 10 km block of GeoDanmark data, with no line printed meanwhile. Now
+  Vektor fetches all its data first and prints a line at least every 20 s (block, layer, objects so far), then draws.
+- New Bilo-Kort gives a wood's inner corner cut off at 45° (two half turns 5 m apart; `test_s3_find` failed): two
+  neighbouring corners at most 5 px apart that each turn less than 60° are now one corner at their middle.
+- Tests: full quick suite 457 passed, 2 skipped; `test_s3_slow.py` passed; `ipad/tests.html` 90 passed; browser checks
+  S4, S5 and S7 (29 checks, all six types) passed. App 0.6.1.
+- Product owner, 2026-12-19: Vektor fetches 3 vector blocks at a time (`VECTOR_PARALLEL`); the progress line says how
+  many blocks are fetched; the first error stops the other blocks. Merged with S9 (app 0.7.1): iPad tests 98 passed,
+  browser checks S4, S5 and S7 passed.
 
 ## S9 – Cleaner screen (GUI oprydning)
 Product owner, 2026-12-19: the buttons at the top move to a panel at the right edge; the box in the lower left corner
