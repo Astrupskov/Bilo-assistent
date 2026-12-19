@@ -27,6 +27,7 @@
   <div class="bar">
     <span id="gps-status" class="gps-status">Venter på GPS ...</span>
     <div id="scales" class="scales" role="group" aria-label="Målestok"></div>
+    <div id="maptypes" class="scales maptypes" role="group" aria-label="Korttype" hidden></div>
     <button id="follow" hidden>Følg bilen</button>
     <button id="more-open" class="quiet">Mere</button>
   </div>
@@ -69,7 +70,10 @@
         <dt>Kortstykker</dt><dd id="pkg-tiles">–</dd>
         <dt>Størrelse</dt><dd id="pkg-bytes">–</dd>
         <dt>Hentet</dt><dd id="pkg-imported">–</dd>
+        <dt>Kort</dt><dd id="pkg-maps">–</dd>
       </dl>
+      <ul id="map-list" class="map-list"></ul>
+      <p class="muted">Ekstra kort (DTK50, DTK100, Vektor) er hver sin .bilo-fil fra pc'en. Hent løbspakken først, og hent så kortfilerne med samme knap.</p>
       <div class="buttons">
         <label class="button" for="file-more">Hent løbspakke</label>
         <input type="file" id="file-more" class="file">

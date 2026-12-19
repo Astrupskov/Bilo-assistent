@@ -1130,6 +1130,99 @@ test("counter (security review M2): leaving the road during a GPS gap makes the 
   eq(st.sinceSure, false);
 });
 
+// ---------- S7: map type files ----------
+
+const MAPTYPE = {
+  format: 1, type: "dtk50", label: "DTK50", kind: "raster",
+  package: { created: MANIFEST.created, area: MANIFEST.area.slice() },
+  levels: [0, 1, 2], grid: { origin: [400000, 6420000], tile_px: 512, metres_per_pixel: { 0: 1.25, 1: 2.5, 2: 5 } },
+  tiles: { total: 2, per_level: { 0: 1, 2: 1 } },
+};
+
+function typeTar(doc, tiles) {
+  return makeTar([["maptype.json", JSON.stringify(doc || MAPTYPE)],
+    ...(tiles || [["tiles/dtk50_L2_115_101.png", png(600)], ["tiles/dtk50_L0_461_405.png", png(900)]])]);
+}
+
+function typeScan(bytes) {
+  return pkg().scanTar(reader(bytes), bytes.length, "maptype");
+}
+
+const MAIN = () => pkg().checkManifest(MANIFEST, scan(goodTar()));
+
+test("S7 classify: a map type file has its own fixed names and tile names", () => {
+  eq(pkg().classify("maptype.json", "maptype").kind, "maptype");
+  eq(pkg().classify("checksums.json", "maptype").kind, "checksums");
+  const t = pkg().classify("tiles/vektor_L1_230_202.png", "maptype");
+  eq(t.type, "vektor"); eq(t.level, 1); eq(t.key, "1_230_202");
+  for (const bad of ["manifest.json", "tiles/kort25_L0_1_1.png", "tiles/hoeje_L0_1_1.png", "objects/objects.bin",
+    "tiles/dtk50_L0_1_1.png.tmp", "../maptype.json", "tiles/dtk50_L6_1_1.png"]) {
+    throwsCode("UNKNOWN_PART", () => pkg().classify(bad, "maptype"));
+  }
+  // and a map type's names are no part of a race package
+  throwsCode("UNKNOWN_PART", () => pkg().classify("maptype.json"));
+  throwsCode("UNKNOWN_PART", () => pkg().classify("tiles/dtk50_L0_1_1.png"));
+});
+
+test("S7 scanTar: a map type file is read in its own mode", () => {
+  const s = typeScan(typeTar());
+  eq(s.tileCount, 2); eq(s.type, "dtk50");
+  eq(Boolean(s.files.maptype), true);
+  throwsCode("BAD_DESCRIPTION", () => typeScan(makeTar([["tiles/dtk50_L0_1_1.png", png(40)]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", png(40)],
+    ["tiles/vektor_L0_1_2.png", png(40)]])));
+  throwsCode("UNKNOWN_PART", () => scan(typeTar()));        // not taken as a race package
+});
+
+test("S7 checkMapType: a good map type file gives its grid", () => {
+  const t = pkg().checkMapType(MAPTYPE, typeScan(typeTar()), MAIN());
+  eq(t.type, "dtk50"); eq(t.label, "DTK50"); eq(t.tiles, 2);
+  eq(JSON.stringify(t.levels), "[0,1,2]"); eq(t.mpp[2], 5);
+  const grid = pkg().tileGrid(t);
+  eq(JSON.stringify(grid.resolutions), "[5,2.5,1.25]");
+});
+
+test("S7 checkMapType: it must belong to the stored package", () => {
+  const s = typeScan(typeTar());
+  const with_ = (change) => Object.assign(JSON.parse(JSON.stringify(MAPTYPE)), change);
+  throwsCode("PACKAGE_FIRST", () => pkg().checkMapType(MAPTYPE, s, null));
+  throwsCode("OTHER_PACKAGE", () => pkg().checkMapType(with_({ package: { created: "2026-12-19T10:00:00+00:00",
+    area: MANIFEST.area } }), s, MAIN()));
+  throwsCode("OTHER_PACKAGE", () => pkg().checkMapType(with_({ package: { created: MANIFEST.created,
+    area: [690000, 6156000, 694000, 6160001] } }), s, MAIN()));
+  throwsCode("OTHER_PACKAGE", () => pkg().checkMapType(with_({ package: null }), s, MAIN()));
+});
+
+test("S7 checkMapType: unknown types, other grids, levels and counts are refused", () => {
+  const s = typeScan(typeTar());
+  const with_ = (change) => Object.assign(JSON.parse(JSON.stringify(MAPTYPE)), change);
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ type: "hoeje" }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ type: "__proto__" }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ format: 2 }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ levels: [0, 1] }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ grid: { origin: [400000, 6420000], tile_px: 512,
+    metres_per_pixel: { 0: 1.25, 1: 2.5, 2: 4 } } }), s, MAIN()));
+  throwsCode("BAD_DESCRIPTION", () => pkg().checkMapType(with_({ grid: { origin: [400001, 6420000], tile_px: 512,
+    metres_per_pixel: { 0: 1.25, 1: 2.5, 2: 5 } } }), s, MAIN()));
+  throwsCode("MISSING_TILES", () => pkg().checkMapType(with_({ tiles: { total: 3 } }), s, MAIN()));
+  throwsCode("UNKNOWN_PART", () => pkg().checkMapType(with_({ type: "vektor" }), s, MAIN()));   // tiles are dtk50
+});
+
+test("S7 scanTar (security review L3): limits, PNG headers, duplicates and cut-off map type files", () => {
+  const big = new Uint8Array(4096);
+  big.set(header("maptype.json", pkg().LIMITS.maptype + 1), 0);
+  throwsCode("TOO_BIG", () => typeScan(big));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", "GIF89a"]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", png(100, 30000, 30000)]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(makeTar([["maptype.json", "{}"], ["maptype.json", "{}"]])));
+  throwsCode("UNKNOWN_PART", () => typeScan(typeTar(null, [["tiles/dtk50_L0_1_1.png", png(40)],
+    ["tiles/dtk50_L0_1_1.png", png(40)]])));
+  const bytes = typeTar();
+  throwsCode("CUT", () => typeScan(bytes.subarray(0, bytes.length - 1024)));
+  throwsCode("UNKNOWN_PART", () => typeScan(makeTar([["maptype.json", "{}"], ["checksums.json", "{}"],
+    ["tiles/dtk50_L0_1_1.png", png(40)]])));
+});
+
 const failed = results.filter((r) => !r.ok);
 const list = document.getElementById("results");
 for (const r of results) {

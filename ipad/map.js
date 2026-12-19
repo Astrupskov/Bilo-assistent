@@ -75,15 +75,14 @@
   // target: the map element. pkg: checked manifest (pkglib.checkManifest). index: {tiles: {key: [offset, size]}}.
   // file: the stored package (a File from OPFS). onFollowChange(following) is called when follow mode changes.
   // scaleRes: metres per screen point of the chosen scale (MEASURE.resolutionFor).
-  function create(target, pkg, index, file, onFollowChange, scaleRes) {
-    register();
-    const projection = ol.proj.get("EPSG:25832");
-    const grid = PKG.tileGrid(pkg);
+  // The tiles of one map (the package's own DTK25, or an S7 map type file): grid from its checked description
+  // (pkglib.checkManifest or checkMapType), index {tiles: {key: [offset, size]}}, file the stored tar.
+  function tileSource(projection, grid0, index, file) {
+    const grid = PKG.tileGrid(grid0);
     const tileGrid = new ol.tilegrid.TileGrid({
       origin: grid.origin, resolutions: grid.resolutions, tileSize: grid.tileSize,
     });
-
-    const source = new ol.source.TileImage({
+    return new ol.source.TileImage({
       projection, tileGrid, transition: 0, interpolate: false,
       // OpenLayers counts tile rows down from a top-left origin, as the S1 grid does: x = col, y = row.
       tileUrlFunction(coord) {
@@ -101,6 +100,13 @@
         img.src = url;
       },
     });
+  }
+
+  function create(target, pkg, index, file, onFollowChange, scaleRes) {
+    register();
+    const projection = ol.proj.get("EPSG:25832");
+    const source = tileSource(projection, pkg, index, file);
+    const tiles = new ol.layer.Tile({ source, preload: 1 });
 
     const [minx, miny, maxx, maxy] = pkg.area;
     const margin = 2000;
@@ -127,7 +133,7 @@
 
     const map = new ol.Map({
       target,
-      layers: [new ol.layer.Tile({ source, preload: 1 }), trackLayer, marksLayer, position],
+      layers: [tiles, trackLayer, marksLayer, position],
       view,
       // The north arrow shows only when the map is turned; it never turns the map back by itself (S5).
       controls: ol.control.defaults.defaults({ attribution: false, rotate: false, zoom: false }),
@@ -202,7 +208,11 @@
         }
         marks.addFeatures(features);
       },
-      // Grid degrees, or null while the direction is not known.
+      // S7: show another map type (its checked description, tile index and stored file); place, scale and marks
+      // stay as they are.
+      setTiles(grid, tileIndex, tileFile) {
+        tiles.setSource(tileSource(projection, grid, tileIndex, tileFile));
+      },
       setResolution(res) {
         view.setResolution(res);
       },

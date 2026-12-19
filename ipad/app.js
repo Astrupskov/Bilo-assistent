@@ -5,8 +5,9 @@
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 // S8: the counter starts at road junctions and where the car left the road; the next 5 junctions along the road.
+// S7: more map types (DTK50, DTK100, Vektor), each imported as its own file next to the package, chosen in the top bar.
 
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.6.0";
 
 function $(id) {
   return document.getElementById(id);
@@ -60,6 +61,7 @@ async function showEstimate() {
 let worker = null;
 let current = null;      // {slot, fileName, bytes, imported, pkg} from the worker
 let view = null;         // BiloMap of the current package
+let mainTiles = null;    // {index, file}: the package's own DTK25 tiles
 
 function showPackageFacts() {
   const c = current;
@@ -75,6 +77,82 @@ function showPackageFacts() {
   show("pkg-bytes", c ? S0.formatBytes(c.bytes) : "–");
   show("pkg-imported", c ? formatDate(c.imported) : "–");
   $("delete").disabled = !c;
+  showMapList();
+}
+
+// ---------- S7: map types ----------
+
+let mapType = localStorage.getItem("bilo-maptype") || PKG.MAIN_TYPE;
+
+function mapTypes() {
+  const list = [{ type: PKG.MAIN_TYPE, label: PKG.MAIN_LABEL }];
+  if (current && current.maps) {
+    for (const type of Object.keys(PKG.MAP_TYPES)) {
+      if (current.maps[type]) list.push({ type, label: PKG.MAP_TYPES[type].label });
+    }
+  }
+  return list;
+}
+
+// The map type buttons in the top bar: only the types that are on the iPad, and only when there is a choice.
+function showMapTypeButtons() {
+  const bar = $("maptypes");
+  bar.textContent = "";
+  const list = current ? mapTypes() : [];
+  bar.hidden = list.length < 2;
+  for (const m of list) {
+    const b = document.createElement("button");
+    b.textContent = m.label;
+    b.dataset.type = m.type;
+    b.setAttribute("aria-pressed", String(m.type === mapType));
+    b.addEventListener("click", () => chooseMapType(m.type).catch(() => showImportMsg(PKG.textFor("FAILED"))));
+    bar.appendChild(b);
+  }
+}
+
+async function chooseMapType(type) {
+  if (!mapTypes().some((m) => m.type === type)) type = PKG.MAIN_TYPE;
+  mapType = type;
+  localStorage.setItem("bilo-maptype", type);
+  showMapTypeButtons();
+  if (!view || !current) return;
+  if (type === PKG.MAIN_TYPE) {
+    view.setTiles(current.pkg, mainTiles.index, mainTiles.file);
+    return;
+  }
+  const m = current.maps[type];
+  const dir = await navigator.storage.getDirectory();
+  const file = await (await dir.getFileHandle(`map-${type}-${m.slot}.tar`)).getFile();
+  const index = JSON.parse(await (await (await dir.getFileHandle(`mapindex-${type}-${m.slot}.json`)).getFile()).text());
+  if (mapType === type) view.setTiles(m.info, index, file);
+}
+
+// "Mere": the map types in the package, each with its size and a button to delete it.
+function showMapList() {
+  const list = $("map-list");
+  list.textContent = "";
+  const c = current;
+  show("pkg-maps", c ? mapTypes().map((m) => m.label).join(", ") : "–");
+  if (!c) return;
+  for (const type of Object.keys(PKG.MAP_TYPES)) {
+    const m = c.maps && c.maps[type];
+    if (!m) continue;
+    const li = document.createElement("li");
+    const text = document.createElement("span");
+    text.textContent = `${PKG.MAP_TYPES[type].label}: ${m.info.tiles.toLocaleString("da-DK")} kortstykker, ` +
+      `${S0.formatBytes(m.bytes)}`;
+    const del = document.createElement("button");
+    del.className = "quiet";
+    del.textContent = `Slet ${PKG.MAP_TYPES[type].label}`;
+    del.addEventListener("click", () => {
+      if (worker && confirm(`Slet kortet ${PKG.MAP_TYPES[type].label} fra iPad'en?`)) {
+        setBusy(`Sletter ${PKG.MAP_TYPES[type].label} ...`, 1);
+        worker.postMessage({ cmd: "delete-map", type });
+      }
+    });
+    li.append(text, del);
+    list.appendChild(li);
+  }
 }
 
 async function openPackage(c) {
@@ -87,15 +165,19 @@ async function openPackage(c) {
   measures = null;
   $("measure").hidden = true;
   current = c;
+  mainTiles = null;
   showPackageFacts();
+  showMapTypeButtons();
   $("empty").hidden = Boolean(c);
   if (!c) return;
   const dir = await navigator.storage.getDirectory();
   const file = await (await dir.getFileHandle(`package-${c.slot}.tar`)).getFile();
   const index = JSON.parse(await (await (await dir.getFileHandle(`index-${c.slot}.json`)).getFile()).text());
+  mainTiles = { index, file };
   view = BiloMap.create($("map"), c.pkg, index, file, (following) => { $("follow").hidden = following; },
     MEASURE.resolutionFor(scale, ppi));
   view.showTrack(trackXy);
+  await chooseMapType(mapType);
   await openMeasures(c, index, file);
   if (lastFix) onPosition(lastFix.raw);
 }
@@ -113,10 +195,24 @@ function onWorkerMessage(event) {
   if (m.type === "status") {
     openPackage(m.current).catch(() => showImportMsg(PKG.textFor("FAILED")));
   } else if (m.type === "progress") {
+    const what = m.what === "map" ? "kortfilen" : "løbspakken";
     const text = m.phase === "copy"
-      ? `Henter løbspakken ... ${S0.formatBytes(m.done)} af ${S0.formatBytes(m.total)}`
-      : "Kontrollerer løbspakken ...";
+      ? `Henter ${what} ... ${S0.formatBytes(m.done)} af ${S0.formatBytes(m.total)}`
+      : `Kontrollerer ${what} ...`;
     setBusy(text, m.phase === "copy" ? m.done / m.total : 1);
+  } else if (m.type === "imported-map") {
+    setBusy(null);
+    const info = m.current.maps[m.mapType];
+    showImportMsg(`Kortet ${info.info.label} er hentet: ${info.info.tiles.toLocaleString("da-DK")} kortstykker, ` +
+      `${S0.formatBytes(info.bytes)}.`);
+    mapType = m.mapType;
+    openPackage(m.current).catch(() => showImportMsg(PKG.textFor("FAILED")));
+    showEstimate();
+  } else if (m.type === "deleted-map") {
+    setBusy(null);
+    showImportMsg(`Kortet ${PKG.MAP_TYPES[m.mapType].label} er slettet.`);
+    openPackage(m.current).catch(() => showImportMsg(PKG.textFor("FAILED")));
+    showEstimate();
   } else if (m.type === "imported") {
     setBusy(null);
     showImportMsg(`Løbspakken er hentet: ${m.current.pkg.tiles.toLocaleString("da-DK")} kortstykker, ` +

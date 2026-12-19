@@ -36,3 +36,7 @@
 - Check tools (security review L4, 2026-12-19): record the Playwright version the browser checks were run with.
 - S8 (security review L2, 2026-12-19): the road file has no heights, so a bridge over a road may count a junction on
   the road below as a junction ahead. Carry a level per line if the drive shows it.
+- S7 (security review L5, 2026-12-19): the iPad does not check that a map file's tiles lie in the package's area
+  (the main package has the same gap since S4).
+- S7: høje and lave målebordsblade, when they are on Bilo-Kort's master.
+
