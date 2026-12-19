@@ -7,8 +7,10 @@
 | S2 | Road intersections from GeoDanmark | prep | merged 2026-12-18, waiting for a trial run |
 | S3 | Map objects from the Kort25 colour groups | prep | merged 2026-12-18, waiting for a trial run |
 | S4 | Import the package, offline map, GPS position | ipad | built, waiting for review and the iPad checklist |
-| S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | built, waiting for review and a drive |
+| S5 | Driving direction, metres since intersection/turn, 3 nearest objects | ipad | merged 2026-12-19, waiting for a drive |
 | S6 | Test drive and adjustments | both | not started |
+| S7 | All 6 map types in the race package | both | planning in its own thread; waits for the målebordsblade in Bilo-Kort |
+| S8 | Counter from junctions and leaving the road; the next 5 junctions ahead | both | built, waiting for review and a drive |
 
 Scaffolding (repository, specs, empty prep CLI, iPad app shell): done 2026-11-20.
 
@@ -728,6 +730,33 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
   GPS jumps not counted. Steps 2 (all map types, S7) and 3 (counter reset by things passed, next 5 junctions, S8) are
   their own stories. Tests: `ipad/tests.html` 67 passed; both browser checks passed.
 - Security review before the merge (2026-12-19; app 0.4.1): H1 the time control showed missing metres as sure; now it is greyed with a note after a GPS gap, a jump or an app restart until "Tidskontrol" is pressed. L2 a correction may not leave 50-500 points per inch; L3 the stored time control is checked in `MEASURE.parseTimeControl`. L4 (Playwright version not pinned for the check tools) parked. Tests: `ipad/tests.html` 69 passed; both browser checks passed; pytest 392 passed.
+
+## S8 – Counter from junctions and leaving the road; the next 5 junctions ahead
+Plan approved by the product owner 2026-12-19 (`S7-S8-plan.md` in the project files; S8 first, S7 in its own thread).
+
+**Acceptance criteria**
+1. The counter starts again at road junctions (S2 intersections, as in S5) and where the car left the road; crossing
+   paths, streams or hedges does not reset it, and turns no longer do (product owner, 2026-12-19). Coming back onto
+   a road resets nothing. Label "Fra kryds" or "Fra vejen".
+2. Left the road: more than 30 m from every road line for at least 30 m of driving; the counter starts at the last
+   reading within 5 m of a road. ASSUMPTION - confirm.
+3. A row "Kryds foran" shows the distance along the road to each of the next 5 junctions in the driving direction,
+   e.g. "400 · 800 · 1.200 m". The car is on the nearest road within 20 m whose direction agrees within 45°; at
+   each place where road lines meet the road goes on along the line most straight on; not further than 5 km.
+   ASSUMPTION - confirm. Off the road: "–" and "Du er ikke på en vej."; an unsure direction greys the row.
+4. The road lines go into the package as `roads/roads.bin` (written by `intersections` from the S2 road files, no new
+   fetch; packed by `pack`), and are checked in full when the iPad imports the package. A package without them
+   still works (no "Kryds foran" row, no "Fra vejen").
+
+**Built (2026-12-19, app 0.5.0):** `prep/roadlines.py`, `ipad/roads.js`, the tracker and panel changes, the demo
+drive. Tests: pytest 410 passed, 2 skipped; `ipad/tests.html` 79 passed; both browser checks passed (checkpoint 1
+"Kryds foran 400 · 800 · 1.200 m", checkpoint 2 "Fra vejen 300 m" with "Du er ikke på en vej.").
+
+**Your part:** run `intersections` again (no fetch and no key: the road files are already there), then `pack`,
+import the new `.bilo` file, and drive.
+
+**Risks, seen on the drive:** roundabouts and slip roads ("most straight on" may not be the road you take); dual
+carriageways are two lines; a turn onto a field track right next to a road is seen only after 30 m.
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.
