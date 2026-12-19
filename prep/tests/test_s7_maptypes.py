@@ -154,6 +154,8 @@ def test_maalebordsblade_are_fetched_at_2_5_m_from_their_own_service(tmp_path, m
     assert q["LAYERS"] == layer and q["WIDTH"] == "2048"
     box = [float(v) for v in q["BBOX"].split(",")]
     assert box[2] - box[0] == 2048 * 2.5
+    assert box == list(maptypes.blocks(t, AREA)[0].bbox)                  # review L2: exactly the block, not snapped
+    assert all(abs(v / 2.0 - round(v / 2.0)) < 1e-9 for v in box)       # every edge on the 2.0 m grid
     assert f"/{host}/" in urls[0]
     names = _files(folder, t)
     assert s.complete and names and all(n.startswith(f"{name}_L1_") or n.startswith(f"{name}_L2_") for n in names)
@@ -396,3 +398,21 @@ def test_vektor_fetch_reports_progress_per_page_layer_and_block(tmp_path, monkey
     done = [p for p in seen if p.layers_done == p.layers and p.layers > 0]
     assert sorted({p.block for p in done}) == list(range(1, len(vbs) + 1))
     assert all(b.seconds >= a.seconds for a, b in zip(seen, seen[1:]))
+
+
+def test_only_the_planned_resample_warning_is_hidden(tmp_path, monkeypatch):
+    """S7 step 2 security review L3: a different warning from the fetch still reaches the user."""
+    import warnings
+    import orens.fetch
+
+    def fake_fetch(bbox, out, key, **kw):
+        warnings.warn("2.5 m/px is not 2.0/n, so the server will resample (softer edges, more colors)", UserWarning)
+        warnings.warn("something else", UserWarning)
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(orens.fetch, "fetch_area", fake_fetch)
+    t = TYPES["hoeje"]
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(RuntimeError):
+            maptypes._raster_block(_package(tmp_path), t, maptypes.blocks(t, AREA)[0], FAKE_KEY)
+    assert [str(w.message) for w in seen] == ["something else"]

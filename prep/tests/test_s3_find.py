@@ -221,3 +221,10 @@ def test_a_corner_cut_off_at_45_degrees_is_one_corner_but_a_small_building_keeps
     assert len(got) == 4 and any(np.allclose(p, [1.5, 38.5]) for p in got)
     small = np.array([[0, 0], [0, 4], [5, 4], [5, 0]], float)
     assert len(objects.corners_of(small, eps=0.5)) == 4
+
+
+def test_a_cut_off_corner_across_the_start_of_the_outline_is_one_corner():
+    """S7 step 2 security review L1: the outline may start in the middle of a cut-off corner."""
+    straddling = np.array([[3, 40], [40, 40], [40, 0], [0, 0], [0, 37]], float)
+    got = objects.corners_of(straddling, eps=0.5)
+    assert len(got) == 4 and any(np.allclose(p, [1.5, 38.5]) for p in got)

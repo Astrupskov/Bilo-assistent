@@ -226,7 +226,8 @@ def _raster_block(folder, t, block, api_key):
     work.mkdir(parents=True, exist_ok=True)
     tif = work / f"block_{block.col}_{block.row}.tif"
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)    # e.g. a målebordsblad (2.0 m) at 2.5 m: the server resamples
+        # A målebordsblad (2.0 m) at 2.5 m: the server resamples, as planned; other warnings still show (review L3).
+        warnings.filterwarnings("ignore", message=r".* m/px is not .*so the server will resample", category=UserWarning)
         fetch_area(block.bbox, tif, api_key, series=t.series, mpp=t.fetch_mpp, tile_px=BLOCK_TILES * TILE_PX,
                    pause=0.0, with_png=False)
     try:

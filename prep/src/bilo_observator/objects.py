@@ -350,18 +350,24 @@ def corners_of(outline, eps=AREA_SIMPLIFY_PX, min_deg=CORNER_DEG):
     pts, turns = s[keep], turn[keep]
     if len(pts) < 2:
         return pts
-    out, used = [], np.zeros(len(pts), bool)
-    for i in range(len(pts)):
-        if used[i]:
+    def pair(i, j):
+        return turns[i] < CHAMFER_DEG and turns[j] < CHAMFER_DEG and np.linalg.norm(pts[j] - pts[i]) <= CHAMFER_PX
+
+    n = len(pts)
+    # The outline starts anywhere, so a cut-off corner can straddle its start: then begin with the last point
+    # (S7 step 2 security review L1).
+    wrap = n > 2 and pair(n - 1, 0) and not pair(0, 1)
+    order = [n - 1] + list(range(n - 1)) if wrap else list(range(n))   # the last point first, so it pairs with 0
+    out, used = [], set()
+    for a, b in zip(order, order[1:] + order[:1]):
+        if a in used:
             continue
-        j = (i + 1) % len(pts)
-        if (j != i and not used[j] and turns[i] < CHAMFER_DEG and turns[j] < CHAMFER_DEG
-                and np.linalg.norm(pts[j] - pts[i]) <= CHAMFER_PX):
-            out.append((pts[i] + pts[j]) / 2)
-            used[i] = used[j] = True
+        if b not in used and a != b and pair(a, b) and n > 2:
+            out.append((pts[a] + pts[b]) / 2)
+            used.update((a, b))
         else:
-            out.append(pts[i])
-            used[i] = True
+            out.append(pts[a])
+            used.add(a)
     return np.asarray(out)
 
 
