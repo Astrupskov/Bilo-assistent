@@ -60,3 +60,11 @@
   a GPS step faster than 250 km/h is a jump, not driving: it is not counted and makes the counter unsure.
 - 2026-12-19 (product owner): the "since" counter (story S8) starts again only at road junctions and when the car
   leaves a road; crossing other map lines (paths, streams, hedges) does not reset it, and the turn rule goes away.
+- 2026-12-19 (product owner): S8 is built before S7; S7 (all 6 map types) is planned in its own thread and built only
+  when Bilo-Kort has the målebordsblade.
+- 2026-12-19 (agent; confirm): S8 thresholds: on a road within 20 m and 45°; off the road after more than 30 m from
+  every road for 30 m of driving, counted from the last reading within 5 m of a road; junctions ahead follow the
+  line most straight on, at most 5 junctions and 5 km. The road lines are written by `intersections` (not `pack`), so
+  `pack` stays a plain packer; re-running `intersections` needs no fetch and no key.
+- 2026-12-19 (agent; confirm): after the S8 security review, the look ahead stops where the road only goes on with a
+  turn sharper than 60° (the car's road ends there); the road file is at most 100 MiB.

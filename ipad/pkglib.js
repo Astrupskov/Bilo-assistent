@@ -20,6 +20,7 @@
     "objects-index": MIB,
     "objects-bin": 500 * MIB,  // S3's hard limit
     intersections: 64 * MIB,
+    roads: 100 * MIB,          // S8: prep/pack.py PART_MAX_BYTES["roads/roads.bin"]
     checksums: MIB,            // S5: prep/pack.py PART_MAX_BYTES["checksums.json"]
   };
   const PIECE_BYTES = 8 * MIB; // S5: prep/pack.py PIECE_BYTES; the worker copies in pieces of this size
@@ -32,6 +33,7 @@
   const FIXED_NAMES = {
     "manifest.json": "manifest",
     "intersections/intersections.json": "intersections",
+    "roads/roads.bin": "roads",
     "objects/index.json": "objects-index",
     "objects/objects.bin": "objects-bin",
     "checksums.json": "checksums",
@@ -239,6 +241,7 @@
       created: typeof m.created === "string" ? m.created.slice(0, 40) : "",
       objects: Boolean(scan && scan.files["objects-bin"]),
       intersections: Boolean(scan && scan.files.intersections),
+      roads: Boolean(scan && scan.files.roads),
     };
   }
 

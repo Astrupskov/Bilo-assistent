@@ -164,7 +164,7 @@ def _intersections(args):
         return 2
     from orens.fetch import FetchError, FetchStopped
 
-    from . import intersections, package, roads, tilegrid
+    from . import intersections, package, roadlines, roads, tilegrid
     try:
         area = tilegrid.checked_area(package.read_manifest(args.package).get("area"))
         missing = roads.missing_blocks(args.package, area)
@@ -204,8 +204,11 @@ def _intersections(args):
         all_roads = roads.read_roads(args.package, area)
         points = intersections.find(all_roads, area)
         per_class = intersections.class_counts(all_roads)
+        # S8: the road lines for the iPad first, so a refused road file never leaves new intersections beside an old one.
+        roads_path = roadlines.write_roads(args.package, area, all_roads)
         path = intersections.write_intersections(args.package, area, points, per_class, fetch_seconds=f.seconds)
-    except (roads.RoadsError, package.PackageError) as e:
+        n_lines = package.read_manifest(args.package)[roadlines.KEY]["lines"]
+    except (roads.RoadsError, package.PackageError, roadlines.RoadLinesError) as e:
         print(f"Error: {e}")
         return 2
     except OSError as e:
@@ -214,7 +217,8 @@ def _intersections(args):
     for cls, n in per_class.items():
         print(f"  {_printable(cls)}: {n:,}")
     print(f"Done: {len(points):,} intersections from {len(all_roads):,} road lines "
-          f"({f.fetched} blocks fetched now). Time: {_duration(f.seconds)}\nFile: {path}")
+          f"({f.fetched} blocks fetched now). Time: {_duration(f.seconds)}\nFile: {path}\n"
+          f"{n_lines:,} road lines for the iPad: {roads_path}")
     return 0
 
 

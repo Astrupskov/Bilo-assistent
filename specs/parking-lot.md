@@ -34,3 +34,5 @@
 - S5/S6: both counters at once (since intersection and since turn), or a manual reset button.
 
 - Check tools (security review L4, 2026-12-19): record the Playwright version the browser checks were run with.
+- S8 (security review L2, 2026-12-19): the road file has no heights, so a bridge over a road may count a junction on
+  the road below as a junction ahead. Carry a level per line if the drive shows it.

@@ -114,6 +114,10 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .measure.unsure .value, .measure.unsure .angle, .measure.unsure .dist { color: #9a9a9a; }
 .measure .since-unsure .value { color: #9a9a9a; }
 .measure .tc-value.tc-unsure { color: #9a9a9a; }
+.measure .ahead { display: flex; align-items: baseline; gap: 10px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #d8d8d2; }
+.measure .ahead .label { font-weight: 600; color: #444; white-space: nowrap; }
+.measure .ahead-value { flex: 1; text-align: right; font-size: 1.25rem; font-weight: 700; }
+.measure.unsure .ahead-value, .measure .ahead-unsure .ahead-value { color: #9a9a9a; }
 .measure .objects li.angle-unsure .angle { color: #9a9a9a; }
 @media (max-width: 600px) and (orientation: portrait) {
   .measure { left: 8px; right: 70px; width: auto; }
