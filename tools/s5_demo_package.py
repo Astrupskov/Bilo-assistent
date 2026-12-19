@@ -1,5 +1,5 @@
-"""S5 demo package: S4's fake package with numbered tiles, plus a few road intersections and map objects written with
-S2's and S3's own writers, packed into one .bilo file for the local browser check of the measurements.
+"""S5 demo package: S4's fake package with numbered tiles, plus a few road intersections, road lines (S8) and map
+objects written with S2's, S8's and S3's own writers, packed into one .bilo file for the local browser check.
 
 Usage (from the repository folder):
     .\\env\\Scripts\\python.exe tools\\s5_demo_package.py
@@ -8,8 +8,8 @@ No map data, no network, no key.
 
 The expected file holds, worked out here in Python apart from the app's JavaScript:
   - every part of the object index as S3's Python reader gives it (the app's reader must give the same),
-  - the drive the browser check makes, and at two checkpoints the counter and the 3 nearest objects with their
-    angle and distance (T9: hand-checkable numbers, see CHECKPOINTS below).
+  - the drive the browser check makes, and at two checkpoints the counter, the junctions ahead along the road (S8)
+    and the 3 nearest objects with their angle and distance (T9: hand-checkable numbers, see CHECKPOINTS below).
 """
 import json
 import math
@@ -26,8 +26,13 @@ CENTRE = (695546.0, 6160361.0)     # near Havdrup, as S4's demo
 SIZE_KM = 4.0
 
 # All places relative to CENTRE, in metres east and north (EPSG:25832).
-INTERSECTIONS = [(0, 0, 4), (300, -300, 3)]          # the second is off the route
-ROUTE = [(0, -400), (0, 0), (0, 150), (300, 150)]    # north through the crossing, then a right turn with no crossing
+INTERSECTIONS = [(0, 0, 4), (300, -300, 3), (0, 500, 3), (0, 900, 3), (0, 1300, 3)]   # the second is off the route
+# S8: the road north through the crossing (split at each junction, as GeoDanmark is), the road east-west through it,
+# and side roads at y = 500, 900 and 1300. The route leaves the road at (0, 150) along a field track (no road).
+ROADS = [[(0, -1000), (0, 0)], [(0, 0), (0, 500)], [(0, 500), (0, 900)], [(0, 900), (0, 1300)], [(0, 1300), (0, 1500)],
+         [(-1000, 0), (0, 0)], [(0, 0), (1000, 0)], [(0, 500), (-300, 500)], [(0, 900), (300, 900)],
+         [(0, 1300), (-300, 1300)], [(300, -300), (300, -600)], [(300, -300), (600, -300)], [(300, -300), (0, -300)]]
+ROUTE = [(0, -400), (0, 0), (0, 150), (300, 150)]    # north through the crossing, then right off the road
 OBJECTS = [   # (type name, shape, vertices)
     ("Trægruppe", "point", [(-60, 80)]),
     ("Trægruppe", "point", [(320, 200)]),
@@ -42,8 +47,10 @@ OBJECTS = [   # (type name, shape, vertices)
 ]
 CHECKPOINTS = [
     # (place, driving direction in grid degrees, what the panel should say)
-    {"at": (0, 100), "heading": 0, "since_kind": "kryds", "since_m": 100},
-    {"at": (300, 150), "heading": 90, "since_kind": "sving", "since_m": 300},
+    # Junctions ahead: along the road north from (0, 100) to y = 500, 900 and 1300; then the road ends at 1500.
+    {"at": (0, 100), "heading": 0, "since_kind": "kryds", "since_m": 100, "ahead": "400 · 800 · 1.200 m"},
+    # Off the road since (0, 150): 300 m along the field track; no junctions ahead.
+    {"at": (300, 150), "heading": 90, "since_kind": "vej", "since_m": 300, "ahead": "–"},
 ]
 
 
@@ -172,14 +179,19 @@ def expected_at(cp):
 def main():
     import s4_demo_package as s4
     orens_link.ensure_importable()
-    from bilo_observator import intersections, pack
+    import numpy as np
+
+    from bilo_observator import intersections, pack, roadlines
+    from bilo_observator.roads import Road
     from bilo_observator.tilegrid import bbox_from_centre
 
     out = ROOT / "packages" / "s5-demo"     # fixed: the script removes and remakes only this folder
     total = s4.make_demo(out, CENTRE, SIZE_KM)
     bbox = bbox_from_centre(CENTRE[0], CENTRE[1], SIZE_KM)
     pts = [intersections.Intersection(CENTRE[0] + x, CENTRE[1] + y, a) for x, y, a in INTERSECTIONS]
-    intersections.write_intersections(out, bbox, pts, {"Vej/Lille vej": 2}, fetch_seconds=0)
+    intersections.write_intersections(out, bbox, pts, {"Vej/Lille vej": len(ROADS)}, fetch_seconds=0)
+    roadlines.write_roads(out, bbox, [Road("Vej/Lille vej", np.array([(CENTRE[0] + x, CENTRE[1] + y) for x, y in r],
+                                                                      float), None, "Gældende") for r in ROADS])
     parts, types = write_objects(out, bbox)
     s = pack.pack_package(out)
     expected = {

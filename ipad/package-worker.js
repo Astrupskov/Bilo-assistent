@@ -13,7 +13,7 @@
 // Messages out: {type: "status", current} | {type: "progress", done, total, phase} | {type: "imported", current}
 //               | {type: "deleted"} | {type: "error", code, detail}
 
-importScripts("pkglib.js", "measure.js", "objreader.js");
+importScripts("pkglib.js", "measure.js", "roads.js", "objreader.js");
 
 const CHUNK = PKG.PIECE_BYTES;   // S5: one copy step is one checksum piece
 const SPARE = 64 * PKG.MIB;        // room left free besides the package itself
@@ -191,6 +191,7 @@ function checkContent(scan, readAt, pkg) {
   };
   try {
     if (scan.files.intersections) new MEASURE.Intersections(JSON.parse(text("intersections")), pkg.area);
+    if (scan.files.roads) new ROADS.Roads(readAt(scan.files.roads[0], scan.files.roads[1]));     // S8
     if (scan.files["objects-index"] || scan.files["objects-bin"]) {
       if (!scan.files["objects-index"] || !scan.files["objects-bin"]) throw new Error("objects: one part missing");
       const [binAt, binSize] = scan.files["objects-bin"];

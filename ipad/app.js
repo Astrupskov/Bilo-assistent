@@ -4,8 +4,9 @@
 // car's GPS position, keeps the screen on, and keeps S0's track recorder in the "Mere" panel.
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
+// S8: the counter starts at road junctions and where the car left the road; the next 5 junctions along the road.
 
-const APP_VERSION = "0.4.1";
+const APP_VERSION = "0.5.0";
 
 function $(id) {
   return document.getElementById(id);
@@ -280,11 +281,15 @@ function sliceText(file, part) {
 }
 
 async function openMeasures(c, index, file) {
-  const m = { tracker: null, objects: null, error: false, landmarks: new Map() };
+  const m = { tracker: null, objects: null, roads: null, ix: null, error: false, landmarks: new Map() };
   let ix = null;
   try {
     if (index.files.intersections) {
       ix = new MEASURE.Intersections(JSON.parse(await sliceText(file, index.files.intersections)), c.pkg.area);
+    }
+    if (index.files.roads) {                     // S8: the road lines, held in memory (about 15-40 MB for a race)
+      const [at, size] = index.files.roads;
+      m.roads = new ROADS.Roads(new Uint8Array(await file.slice(at, at + size).arrayBuffer()));
     }
     if (index.files["objects-index"] && index.files["objects-bin"]) {
       const readAt = async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
@@ -297,9 +302,12 @@ async function openMeasures(c, index, file) {
     m.error = true;
     ix = null;
     m.objects = null;
+    m.roads = null;
   }
   m.hasIntersections = Boolean(ix);
-  m.tracker = new MEASURE.Tracker(ix);
+  m.ix = ix;
+  m.tracker = new MEASURE.Tracker(ix, m.roads);
+  $("ahead-row").hidden = !(m.roads && ix);
   measures = m;
   $("measure").hidden = false;
   showMeasures(null, false);
@@ -350,7 +358,13 @@ async function nextLookup() {
   }
   measureBusy = false;
   if (m !== measures) return;
-  showMeasures({ xy, st, found }, sure);
+  // S8: the next junctions along the road the car is on, in its driving direction.
+  let ahead = null;
+  if (m.roads && m.ix && st.headingKnown && !st.offRoad) {
+    const on = ROADS.match(m.roads, xy, st.heading);
+    ahead = on ? ROADS.ahead(m.roads, m.ix, on) : null;
+  }
+  showMeasures({ xy, st, found, ahead }, sure);
   if (measurePending) nextLookup();
 }
 
@@ -370,15 +384,17 @@ function showMeasures(r, sure) {
   const rows = box.querySelectorAll("#objects li");
   const notes = [];
   if (!r) {
-    show("since-label", m.hasIntersections ? "Fra kryds" : "Fra sving");
+    show("since-label", "Fra kryds");
     show("since-value", "–");
+    show("ahead-value", "–");
     for (const li of rows) li.hidden = true;
     show("measure-note", m.error ? "Løbspakkens kryds og kortting kan ikke læses." : "Venter på GPS ...");
     return;
   }
-  const { xy, st, found } = r;
-  show("since-label", st.sinceKind === "sving" ? "Fra sving" : st.sinceKind === "kryds" ? "Fra kryds"
-    : m.hasIntersections ? "Fra kryds" : "Fra sving");
+  const { xy, st, found, ahead } = r;
+  show("since-label", st.sinceKind === "vej" ? "Fra vejen" : "Fra kryds");
+  show("ahead-value", ahead ? MEASURE.aheadText(ahead) : "–");
+  $("ahead-row").classList.toggle("ahead-unsure", Boolean(ahead) && !st.headingSure);
   show("since-value", st.since === null ? "–" : MEASURE.distText(st.since));
   box.querySelector(".since").classList.toggle("since-unsure", st.since !== null && !st.sinceSure);
   if (st.since !== null && !st.sinceSure) notes.push("Afstanden er usikker: GPS'en var væk et øjeblik.");
@@ -397,6 +413,8 @@ function showMeasures(r, sure) {
   if (!st.headingKnown) notes.push("Kør for at finde retningen.");
   else if (!st.headingSure) notes.push("Retningen er usikker: kør lidt hurtigere.");
   if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
+  if (m.roads && m.ix && st.offRoad) notes.push("Du er ikke på en vej.");
+  else if (m.roads && m.ix && st.headingKnown && !ahead) notes.push("Kan ikke finde vejen, du kører på.");
   if (m.error) notes.push("Løbspakkens kryds og kortting kan ikke læses.");
   else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
   else if (!found.length) notes.push("Ingen kortting mellem 20 m og 2 km.");

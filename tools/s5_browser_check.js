@@ -53,6 +53,8 @@ async function importFile(page, file, sel) {
 async function panel(page) {
   return page.evaluate(() => ({
     label: document.getElementById("since-label").textContent,
+    ahead: document.getElementById("ahead-value").textContent,
+    aheadShown: !document.getElementById("ahead-row").hidden,
     value: document.getElementById("since-value").textContent,
     rows: [...document.querySelectorAll("#objects li")].filter((li) => !li.hidden).map((li) => ({
       name: li.querySelector(".name").textContent, angle: li.querySelector(".angle").textContent,
@@ -74,7 +76,9 @@ const degrees = (text) => (text === "Ligeud" ? 0 : text === "Bagud" ? 180 :
   (text.startsWith("H") ? 1 : -1) * Number(text.slice(2, -1)));
 
 function comparePanel(name, p, cp) {
-  check(`${name}: counter label`, p.label === (cp.since_kind === "kryds" ? "Fra kryds" : "Fra sving"), p.label);
+  check(`${name}: counter label`, p.label === (cp.since_kind === "kryds" ? "Fra kryds" : "Fra vejen"), p.label);
+  check(`${name}: junctions ahead along the road: ${cp.ahead}`, p.aheadShown && p.ahead === cp.ahead, p.ahead);
+  if (cp.since_kind === "vej") check(`${name}: note says the car is off the road`, p.note.includes("ikke på en vej"), p.note);
   check(`${name}: counter within 10 m of ${cp.since_m} m`, Math.abs(metres(p.value) - cp.since_m) <= 10, p.value);
   check(`${name}: 3 objects shown`, p.rows.length === 3, JSON.stringify(p.rows));
   cp.objects.forEach((o, k) => {

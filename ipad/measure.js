@@ -31,7 +31,7 @@
     OBJECT_MIN_M: 20,       // product owner, 2026-12-18: nearer points are not shown
     NEVER_TYPES: ["Højdekurve"],   // product owner, 2026-12-18: contours are never used
     BEND_DEG: 30,           // a bend in a line that counts as a landmark (as S3's area corners)
-    LEFT_AT_M: 10,          // S8: the place where the car left the road is its last reading this close to a road
+    LEFT_AT_M: 5,           // S8: the place where the car left the road is its last reading this close to a road
     ROUND_M: 1,             // distances shown to 1 m (product owner, 2026-12-18; GPS itself is +-3-6 m, S0)
     MAX_INTERSECTIONS: 2000000,
   };
