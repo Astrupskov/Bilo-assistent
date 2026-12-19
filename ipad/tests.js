@@ -1291,6 +1291,19 @@ test("S9 labels: a label is never put on another mark's ring", () => {
   if (boxesOverlap(got[0].box, ring)) throw new Error("label 1 covers ring 2");
 });
 
+test("S9 labels: a label moved away from another label does not land on its own mark or on the car", () => {
+  // The X straight below the car; another label already takes the place below the X.
+  const got = M().placeLabels([
+    { x: 40, y: 85, w: 120, h: 22, u: [1, 0], gap: 0 },
+    { x: 0, y: 52, w: 70, h: 28, u: [0, 1], gap: 19, ring: 11 },
+  ], [{ x0: -12, x1: 12, y0: -12, y1: 12 }]);
+  const own = { x0: -11, x1: 11, y0: 41, y1: 63 };
+  const car = { x0: -12, x1: 12, y0: -12, y1: 12 };
+  if (boxesOverlap(got[1].box, own)) throw new Error(`label covers its own mark: ${JSON.stringify(got[1].box)}`);
+  if (boxesOverlap(got[1].box, car)) throw new Error("label covers the car");
+  if (boxesOverlap(got[1].box, got[0].box)) throw new Error("labels overlap");
+});
+
 test("S9 labels: object text is direction and distance", () => {
   eq(M().objectLabel("H 45°", "320 m"), "H 45° · 320 m");
   eq(M().objectLabel(null, "80 m"), "80 m");

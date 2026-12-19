@@ -50,43 +50,58 @@ async function importFile(page, file, sel) {
   return importMsg(page, sel);
 }
 
+// S9: the counter, the junctions ahead and the 3 map things are labels on the map (read from the map element).
 async function panel(page) {
-  return page.evaluate(() => ({
-    label: document.getElementById("since-label").textContent,
-    ahead: document.getElementById("ahead-value").textContent,
-    aheadShown: !document.getElementById("ahead-row").hidden,
-    value: document.getElementById("since-value").textContent,
-    rows: [...document.querySelectorAll("#objects li")].filter((li) => !li.hidden).map((li) => ({
-      name: li.querySelector(".name").textContent, angle: li.querySelector(".angle").textContent,
-      dist: li.querySelector(".dist").textContent,
-    })),
-    note: document.getElementById("measure-note").textContent,
-    unsure: document.getElementById("measure").classList.contains("unsure"),
-    rotation: document.getElementById("map").__map.getView().getRotation(),
-    marks: document.getElementById("map").__map.getLayers().item(2).getSource().getFeatures().length,
-    track: (() => {
-      const g = document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures()[0].getGeometry();
-      return g ? g.getCoordinates().length : 0;
-    })(),
-  }));
+  return page.evaluate(() => {
+    const labels = document.getElementById("map").__labels || [];
+    const ev = labels.find((l) => l.kind === "event");
+    return {
+      labels,
+      value: ev ? ev.text : "–",
+      ahead: labels.filter((l) => l.kind === "junction").map((l) => l.text.replace(" m", "")).join(" · "),
+      rows: labels.filter((l) => l.kind === "object").map((l) => {
+        const parts = l.text.split(" · ");
+        return { name: l.name, angle: parts.length > 1 ? parts[0] : "–", dist: parts[parts.length - 1] };
+      }),
+      note: document.getElementById("measure-note").textContent,
+      unsure: document.getElementById("measure").classList.contains("unsure"),
+      greyLabels: labels.filter((l) => l.grey).length,
+      rotation: document.getElementById("map").__map.getView().getRotation(),
+      track: (() => {
+        const g = document.getElementById("map").__map.getLayers().item(1).getSource().getFeatures()[0].getGeometry();
+        return g ? g.getCoordinates().length : 0;
+      })(),
+    };
+  });
 }
 
 const metres = (text) => Number(text.replace(" m", "").replace(".", ""));
 const degrees = (text) => (text === "Ligeud" ? 0 : text === "Bagud" ? 180 :
   (text.startsWith("H") ? 1 : -1) * Number(text.slice(2, -1)));
 
+function labelsApart(labels) {
+  for (let a = 0; a < labels.length; a++) {
+    for (let b = a + 1; b < labels.length; b++) {
+      const p = labels[a].box, q = labels[b].box;
+      if (p.x0 < q.x1 && q.x0 < p.x1 && p.y0 < q.y1 && q.y0 < p.y1) return `${labels[a].text} / ${labels[b].text}`;
+    }
+  }
+  return "";
+}
+
 function comparePanel(name, p, cp) {
-  check(`${name}: counter label`, p.label === (cp.since_kind === "kryds" ? "Fra kryds" : "Fra vejen"), p.label);
-  check(`${name}: junctions ahead along the road: ${cp.ahead}`, p.aheadShown && p.ahead === cp.ahead, p.ahead);
+  check(`${name}: junctions ahead written at the junctions: ${cp.ahead}`, (p.ahead ? `${p.ahead} m` : "–") === cp.ahead, p.ahead || "none");
   if (cp.since_kind === "vej") check(`${name}: note says the car is off the road`, p.note.includes("ikke på en vej"), p.note);
-  check(`${name}: counter within 10 m of ${cp.since_m} m`, Math.abs(metres(p.value) - cp.since_m) <= 10, p.value);
-  check(`${name}: 3 objects shown`, p.rows.length === 3, JSON.stringify(p.rows));
+  check(`${name}: counter beside the X within 10 m of ${cp.since_m} m`, Math.abs(metres(p.value) - cp.since_m) <= 10, p.value);
+  check(`${name}: 3 objects labelled on the map`, p.rows.length === 3, JSON.stringify(p.rows));
   cp.objects.forEach((o, k) => {
     const r = p.rows[k] || { name: "", angle: "", dist: "" };
     const da = Math.abs(((degrees(r.angle) - o.rel + 540) % 360) - 180);
     check(`${name}: object ${k + 1} is ${o.name} ${o.angle} · ${Math.round(o.d)} m`,
       r.name === o.name && da <= 2 && Math.abs(metres(r.dist) - o.d) <= 5, `${r.name} ${r.angle} ${r.dist}`);
   });
+  const clash = labelsApart(p.labels);
+  check(`${name}: no two labels on top of each other`, clash === "", clash);
 }
 
 (async () => {
@@ -113,7 +128,7 @@ function comparePanel(name, p, cp) {
 
   const browser = await chromium.launch();
   const context = await browser.newContext({
-    viewport: { width: 1024, height: 768 }, permissions: ["geolocation"],
+    viewport: { width: 1180, height: 820 }, permissions: ["geolocation"],
     geolocation: { latitude: 55.53, longitude: 12.1, accuracy: 5 },
   });
   const page = await context.newPage();
@@ -213,8 +228,6 @@ function comparePanel(name, p, cp) {
         const p = await panel(page);
         comparePanel(`checkpoint ${cpNext + 1}`, p, cp);
         check(`checkpoint ${cpNext + 1}: the map stays north up`, p.rotation === 0, String(p.rotation));
-        check(`checkpoint ${cpNext + 1}: 3 objects and the last ${cp.since_kind} marked on the map`, p.marks === 7,
-          String(p.marks));
         check(`checkpoint ${cpNext + 1}: the driven track is drawn behind the car`, p.track > 10, String(p.track));
         await shot(page, `${cpNext + 2}-checkpoint-${cpNext + 1}.png`);
         cpNext++;
@@ -241,7 +254,9 @@ function comparePanel(name, p, cp) {
   await page.waitForTimeout(800);
   await page.waitForTimeout(400);                 // the time control is shown again every second
   let p = await panel(page);
-  check("an unsure position greys the measurements", p.unsure && p.note.includes("Usikker position"), p.note);
+  check("an unsure position greys the box and every label on the map",
+    p.unsure && p.note.includes("Usikker position") && p.greyLabels === p.labels.length && p.labels.length > 0,
+    `${p.note} ${p.greyLabels}/${p.labels.length}`);
   check("an unsure position greys the time control too",
     await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure")));
   await shot(page, "5-unsure.png");
@@ -251,6 +266,17 @@ function comparePanel(name, p, cp) {
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 4 }));
   await page.waitForTimeout(800);
   await shot(page, "6-portrait.png");
+  // S9: the top bar is gone; the panel at the right edge holds the buttons and the map stops at it.
+  const side = await page.evaluate(() => {
+    const r = (id) => document.getElementById(id).getBoundingClientRect();
+    const panelBox = document.querySelector(".side").getBoundingClientRect();
+    return { bar: document.querySelector(".bar") === null, panelLeft: panelBox.left, mapRight: r("map").right,
+      more: r("more-open").left >= panelBox.left, scales: r("scales").left >= panelBox.left,
+      boxRight: r("measure").right };
+  });
+  check("upright: no top bar; scales and 'Mere' in the right panel; map and box stop at the panel",
+    side.bar && side.more && side.scales && Math.abs(side.mapRight - side.panelLeft) < 1 && side.boxRight <= side.panelLeft,
+    JSON.stringify(side));
 
   // After the app is closed and opened again, driving in between is missing: the time control says so (H1).
   await page.reload();

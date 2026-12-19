@@ -568,9 +568,10 @@
   // gap (from the mark's centre to the text), ring (the mark's radius, kept free of other labels; optional)}], most
   // important first. A mark left or right of the car gets its text on that side, level with it; one above or below
   // gets it centred above or below. A label that would cover an earlier label or another mark is moved up or down by
-  // whole lines (at most 4); if nothing is free it stays where it was. Returns [{align ("left" | "right" | "center"),
+  // one line, then to the mark's other sides, then by more whole lines (at most 4); if nothing is free it stays where it was. Its own mark and the `free` boxes (the car) are
+  // kept clear too. Returns [{align ("left" | "right" | "center"),
   // dx, dy (the text's anchor from the mark, the middle of its left, right or centre edge), box}] in item order.
-  function placeLabels(items) {
+  function placeLabels(items, free) {
     const rings = items.filter((it) => it.ring > 0).map((it) => ({
       it, box: { x0: it.x - it.ring, x1: it.x + it.ring, y0: it.y - it.ring, y1: it.y + it.ring },
     }));
@@ -588,12 +589,21 @@
         dy = Math.round(Math.sign(uy || 1) * (it.gap + it.h / 2));
       }
       const step = it.h + 2;
+      const shift = (k) => ({ align, dx, dy: dy + k * step });
+      const g = Math.round(it.gap);
+      const v = Math.round(it.gap + it.h / 2);
+      // Beside the mark first, then one line up or down, then the other sides of the mark, then further lines.
+      const other = align === "center"
+        ? [{ align: "right", dx: -g, dy: 0 }, { align: "left", dx: g, dy: 0 }]
+        : [{ align: "center", dx: 0, dy: v }, { align: "center", dx: 0, dy: -v }];
+      const tries = [shift(0), shift(1), shift(-1), ...other, shift(2), shift(-2), shift(3), shift(-3), shift(4), shift(-4)];
       let best = null;
-      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
-        const box = labelBox(it, align, dx, dy + k * step);
-        const hit = placed.some((b) => overlaps(b, box)) || rings.some((r) => r.it !== it && overlaps(r.box, box));
+      for (const t of tries) {
+        const box = labelBox(it, t.align, t.dx, t.dy);
+        const hit = placed.some((b) => overlaps(b, box)) || rings.some((r) => overlaps(r.box, box)) ||
+          (free || []).some((b) => overlaps(b, box));
         if (!hit) {
-          best = { align, dx, dy: dy + k * step, box };
+          best = Object.assign({}, t, { box });
           break;
         }
       }

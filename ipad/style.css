@@ -1,4 +1,5 @@
 :root {
+  --side-w: calc(118px + env(safe-area-inset-right));
   --bg: #f7f7f4;
   --fg: #1b1b1b;
   --muted: #5c5c5c;
@@ -50,18 +51,7 @@ button:disabled { opacity: 0.4; }
 
 /* ---------- S4: map screen ---------- */
 body.map-page { padding: 0; overflow: hidden; height: 100vh; height: 100dvh; }
-.map { position: fixed; inset: 0; background: #e9e9e4; }
-.bar {
-  position: fixed; left: 0; right: 0; top: 0;
-  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px;
-  display: flex; gap: 10px; align-items: center;
-  background: rgba(247, 247, 244, 0.92); color: #1b1b1b;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-}
-.gps-status { flex: 1; font-weight: 600; }
-.gps-status.unsure { color: #b03a2e; }
-.bar button { min-height: 44px; }
-.bar button.quiet { color: #1f3a2e; border-color: #1f3a2e; }
+.map { position: fixed; top: 0; left: 0; bottom: 0; right: var(--side-w); background: #e9e9e4; }
 .map .ol-zoom { top: auto; left: auto; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 24px); }
 .map .ol-zoom button { width: 48px; height: 48px; font-size: 28px; }
 .empty {
@@ -88,41 +78,6 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
 }
 .busy-box { background: var(--bg); padding: 20px 24px; border-radius: 12px; width: min(420px, 90%); }
 .busy-box progress { width: 100%; height: 18px; }
-/* ---------- S5: measurements ---------- */
-.measure {
-  position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px); z-index: 4;
-  width: min(460px, calc(100% - 90px)); padding: 10px 14px;
-  background: rgba(247, 247, 244, 0.94); color: #1b1b1b; border-radius: 12px;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums;
-}
-.measure .since { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.measure .since .label { font-weight: 600; color: #444; }
-.measure .since .value { font-size: 2.6rem; font-weight: 700; line-height: 1.1; }
-.measure .objects { margin: 6px 0 0; padding: 0; list-style: none; counter-reset: obj; }
-.measure .objects li {
-  display: grid; grid-template-columns: 1.5em 1fr 4.6em 4.8em; gap: 6px; align-items: baseline;
-  padding: 4px 0; border-top: 1px solid #d8d8d2; font-size: 1.15rem; counter-increment: obj;
-}
-.measure .objects li::before {
-  content: counter(obj); display: inline-block; width: 1.4em; height: 1.4em; line-height: 1.4em;
-  border-radius: 50%; background: #c2185b; color: #fff; text-align: center; font-size: 0.85rem; font-weight: 700;
-}
-.measure .objects .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.measure .objects .angle, .measure .objects .dist { text-align: right; font-weight: 700; }
-.measure .note { margin: 4px 0 0; color: #444; font-size: 0.95rem; }
-.measure .note:empty { display: none; }
-.measure.unsure .value, .measure.unsure .angle, .measure.unsure .dist { color: #9a9a9a; }
-.measure .since-unsure .value { color: #9a9a9a; }
-.measure .tc-value.tc-unsure { color: #9a9a9a; }
-.measure .ahead { display: flex; align-items: baseline; gap: 10px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #d8d8d2; }
-.measure .ahead .label { font-weight: 600; color: #444; white-space: nowrap; }
-.measure .ahead-value { flex: 1; text-align: right; font-size: 1.25rem; font-weight: 700; }
-.measure.unsure .ahead-value, .measure .ahead-unsure .ahead-value { color: #9a9a9a; }
-.measure .objects li.angle-unsure .angle { color: #9a9a9a; }
-@media (max-width: 600px) and (orientation: portrait) {
-  .measure { left: 8px; right: 70px; width: auto; }
-}
-
 /* ---------- S5 round 2: scales, time control ---------- */
 .scales { display: flex; gap: 4px; flex-wrap: wrap; }
 .scales button {
@@ -130,10 +85,6 @@ input.file { position: absolute; width: 1px; height: 1px; opacity: 0; }
   background: transparent; color: #1f3a2e; border: 2px solid #1f3a2e;
 }
 .scales button[aria-pressed="true"] { background: #1f3a2e; color: #fff; }
-.measure .tc { display: flex; align-items: center; gap: 10px; margin-top: 4px; padding-top: 4px; border-top: 1px solid #d8d8d2; }
-.measure .tc .label { font-weight: 600; color: #444; }
-.measure .tc-value { flex: 1; text-align: right; font-size: 1.25rem; font-weight: 700; }
-.measure .tc-button { min-height: 40px; padding: 0 12px; font-size: 0.95rem; }
 .test-line { height: 0; border-top: 3px solid var(--fg); margin: 14px 0; }
 input.mm { font: inherit; width: 5em; min-height: 44px; padding: 0 8px; }
 
@@ -143,10 +94,34 @@ input.mm { font: inherit; width: 5em; min-height: 44px; padding: 0 8px; }
 .maptypes { border-left: 1px solid #c8d0cc; padding-left: 8px; }
 .map-list { list-style: none; padding: 0; margin: 8px 0; }
 .map-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; }
-/* Narrow screens (iPad upright): the GPS status and "Mere" on the first row, scales and map types below. */
-@media (max-width: 1000px) {
-  .bar { flex-wrap: wrap; row-gap: 6px; }
-  .bar .gps-status { order: 0; flex: 1 1 calc(100% - 260px); }
-  .bar #follow, .bar #more-open { order: 1; }
-  .bar .scales { order: 2; }
+
+/* ---------- S9: buttons in a panel at the right edge, a small time control box (product owner, 2026-12-19) ---------- */
+.side {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 4; width: var(--side-w);
+  padding: calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 8px)
+    calc(env(safe-area-inset-bottom) + 8px) 8px;
+  display: flex; flex-direction: column; gap: 8px; overflow-y: auto;
+  background: rgba(247, 247, 244, 0.97); color: #1b1b1b; box-shadow: -1px 0 4px rgba(0, 0, 0, 0.2);
 }
+.side .gps-status { font-size: 0.85rem; font-weight: 600; line-height: 1.25; }
+.side .scales { flex-direction: column; flex-wrap: nowrap; gap: 6px; }
+.side .scales button { width: 100%; padding: 0 4px; }
+.side .maptypes { border-left: 0; padding-left: 0; border-top: 1px solid #c8d0cc; padding-top: 8px; }
+.side .side-fill { flex: 1; }
+.side button { min-height: 44px; padding: 0 6px; font-size: 0.95rem; }
+.side button.quiet { color: #1f3a2e; border-color: #1f3a2e; }
+.map .ol-zoom { display: none; }
+.measure {
+  position: fixed; left: 10px; bottom: calc(env(safe-area-inset-bottom) + 10px); z-index: 4;
+  max-width: calc(100% - var(--side-w) - 20px); padding: 6px 8px 6px 12px;
+  background: rgba(247, 247, 244, 0.94); color: #1b1b1b; border-radius: 10px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums;
+}
+.measure .tc { display: flex; align-items: center; gap: 10px; }
+.measure .tc .label { font-weight: 600; color: #444; font-size: 0.9rem; }
+.measure .tc-value { font-size: 1.1rem; font-weight: 700; white-space: nowrap; }
+.measure .tc-button { min-height: 40px; padding: 0 12px; font-size: 0.9rem; }
+.measure .note { margin: 0 0 4px; color: #444; font-size: 0.9rem; max-width: 420px; }
+.measure .note#tc-note { margin: 4px 0 0; }
+.measure .note:empty { display: none; }
+.measure .tc-value.tc-unsure { color: #9a9a9a; }

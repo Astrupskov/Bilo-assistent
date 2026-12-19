@@ -73,4 +73,8 @@
 - 2026-12-19 (agent; confirm): S7 map types get levels 0-2 (1.25-5 m; DTK100 only its own 5 m), fetched in 2,048 px
   blocks with the coarser levels made on the PC; Vektor is Bilo-Kort's black-and-white "Original"; a `maps` command adds
   the types to a complete package; the same "Hent løbspakke" button takes the map files.
-
+- 2026-12-19 (product owner): S9 cleaner screen: buttons in a panel at the right edge; counter, map things and the
+  junctions ahead are numbers on the map beside their marks; the box holds only the time control; notes as one line
+  above it while there is one.
+- 2026-12-19 (agent; confirm): S9 map things show direction and distance only (no name, no number 1-3); labels on the
+  side away from the car, moved by a line or to the mark's other side to keep clear of other labels, marks and the car.
