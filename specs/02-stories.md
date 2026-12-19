@@ -727,6 +727,7 @@ with OpenLayers. Without it the map stays north up and the panel works the same.
   scales 1:1.000-1:20.000 true to size, the 20 mm test line with correction, "Tidskontrol", whole metres, ring marks,
   GPS jumps not counted. Steps 2 (all map types, S7) and 3 (counter reset by things passed, next 5 junctions, S8) are
   their own stories. Tests: `ipad/tests.html` 67 passed; both browser checks passed.
+- Security review before the merge (2026-12-19; app 0.4.1): H1 the time control showed missing metres as sure; now it is greyed with a note after a GPS gap, a jump or an app restart until "Tidskontrol" is pressed. L2 a correction may not leave 50-500 points per inch; L3 the stored time control is checked in `MEASURE.parseTimeControl`. L4 (Playwright version not pinned for the check tools) parked. Tests: `ipad/tests.html` 69 passed; both browser checks passed; pytest 392 passed.
 
 ## S6 – Test drive
 - One drive on a known route; adjust thresholds and object types.

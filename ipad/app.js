@@ -5,7 +5,7 @@
 // S5: the measurement panel (metres since the last intersection or turn, the 3 nearest map objects with angle and
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.4.1";
 
 function $(id) {
   return document.getElementById(id);
@@ -82,7 +82,7 @@ async function openPackage(c) {
     view = null;
   }
   // The new package gets a new tracker that starts at 0 m: keep the time control's metres so far.
-  if (tc) tc = { t0: tc.t0, metres: timeControlMetres(), base: 0 };
+  if (tc) tc = { t0: tc.t0, metres: timeControlMetres(), base: 0, breaks: 0, unsure: timeControlUnsure() };
   measures = null;
   $("measure").hidden = true;
   current = c;
@@ -412,7 +412,7 @@ function storedNumber(key, ok, fallback) {
 }
 
 let scale = storedNumber("bilo-scale", (v) => MEASURE.SCALES.includes(v), MEASURE.DEFAULT_SCALE);
-let ppi = storedNumber("bilo-ppi", (v) => v >= 50 && v <= 500, MEASURE.DEFAULT_PPI);
+let ppi = storedNumber("bilo-ppi", MEASURE.okPpi, MEASURE.DEFAULT_PPI);
 
 function applyScale() {
   for (const b of $("scales").children) b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === scale));
@@ -436,7 +436,9 @@ $("measured-save").addEventListener("click", () => {
   const mm = Number(String($("measured").value).replace(",", "."));
   const next = MEASURE.correctedPpi(ppi, 20, mm);
   if (next === null) {
-    show("scale-msg", "Skriv det, du målte, i millimeter (mellem 10 og 40).");
+    show("scale-msg", MEASURE.correctedPpi(MEASURE.DEFAULT_PPI, 20, mm) === null
+      ? "Skriv det, du målte, i millimeter (mellem 10 og 40)."
+      : "Stregen kan ikke rettes mere. Tryk på \"Som fra start\" og mål igen.");
     return;
   }
   ppi = next;
@@ -457,31 +459,40 @@ applyScale();
 // ---------- Time control (product owner, 2026-12-18) ----------
 // Metres driven and minutes since the last press of "Tidskontrol"; kept if the app is closed and opened again.
 
-let tc = null;           // {t0 (ms), metres (before this app start), base (tracker metres at start or reset)}
+let tc = null;           // {t0 (ms), metres (before this tracker), base and breaks (tracker's at start or reset), unsure}
 
+// Metres driven while the app was closed, in a GPS gap or at a jump are missing: then the time control is unsure
+// (security review H1, 2026-12-19).
 function loadTimeControl() {
-  try {
-    const v = JSON.parse(localStorage.getItem("bilo-tidskontrol") || "null");
-    if (v && Number.isFinite(v.t0) && Number.isFinite(v.metres) && v.metres >= 0) tc = { t0: v.t0, metres: v.metres, base: 0 };
-  } catch (err) {
-    tc = null;
-  }
+  const v = MEASURE.parseTimeControl(localStorage.getItem("bilo-tidskontrol"), Date.now());
+  tc = v ? { t0: v.t0, metres: v.metres, base: 0, breaks: 0, unsure: true } : null;
 }
 
 function timeControlMetres() {
   return tc ? tc.metres + ((measures ? measures.tracker.state().driven : 0) - tc.base) : 0;
 }
 
+function timeControlUnsure() {
+  return Boolean(tc && (tc.unsure || (measures && measures.tracker.state().breaks > tc.breaks)));
+}
+
 function showTimeControl() {
   show("tc-value", tc ? MEASURE.timeControlText(timeControlMetres(), Date.now() - tc.t0) : "–");
+  const unsure = timeControlUnsure() || Boolean(lastMeasure && !lastMeasure.sure);
+  $("tc-value").classList.toggle("tc-unsure", Boolean(tc) && unsure);
+  show("tc-note", tc && timeControlUnsure() ? "Tidskontrollens meter kan mangle noget: GPS'en var væk, eller appen var lukket." : "");
 }
 
 function saveTimeControl() {
-  if (tc) localStorage.setItem("bilo-tidskontrol", JSON.stringify({ t0: tc.t0, metres: timeControlMetres() }));
+  if (tc) {
+    localStorage.setItem("bilo-tidskontrol",
+      JSON.stringify({ t0: tc.t0, metres: timeControlMetres(), unsure: timeControlUnsure() }));
+  }
 }
 
 $("tc-reset").addEventListener("click", () => {
-  tc = { t0: Date.now(), metres: 0, base: measures ? measures.tracker.state().driven : 0 };
+  const st = measures ? measures.tracker.state() : null;
+  tc = { t0: Date.now(), metres: 0, base: st ? st.driven : 0, breaks: st ? st.breaks : 0, unsure: false };
   saveTimeControl();
   showTimeControl();
 });

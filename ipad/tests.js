@@ -504,6 +504,31 @@ test("scales: the 20 mm test line corrects the screen's points per inch", () => 
   eq(M().correctedPpi(132, 20, NaN), null);
 });
 
+test("scales: repeated corrections stop at the range read back from storage (security review L2)", () => {
+  const once = M().correctedPpi(132, 20, 40);
+  eq(once, 66);
+  eq(M().correctedPpi(once, 20, 40), null);         // 33 ppi would be thrown away at the next start
+  eq(M().correctedPpi(400, 20, 10), null);          // 800 ppi
+  eq(M().okPpi(132), true);
+  eq(M().okPpi(Infinity), false);
+  eq(M().okPpi(Number(null)), false);
+});
+
+test("time control: the stored value is checked (security review L3)", () => {
+  const now = 1.8e12;
+  eq(M().parseTimeControl(null, now), null);
+  eq(M().parseTimeControl("garbage", now), null);
+  eq(M().parseTimeControl('{"t0":"1","metres":5}', now), null);
+  eq(M().parseTimeControl('{"t0":1000,"metres":-1}', now), null);
+  eq(M().parseTimeControl('{"t0":1000,"metres":1e400}', now), null);
+  eq(M().parseTimeControl(JSON.stringify({ t0: now + 3600000, metres: 5 }), now), null);
+  const v = M().parseTimeControl(JSON.stringify({ t0: now - 60000, metres: 850 }), now);
+  eq(v.t0, now - 60000);
+  eq(v.metres, 850);
+  eq(v.unsure, false);
+  eq(M().parseTimeControl(JSON.stringify({ t0: 1, metres: 0, unsure: true }), now).unsure, true);
+});
+
 test("time control text", () => {
   eq(M().timeControlText(2345.4, 14 * 60000 + 59000), "2.345 m · 14 min");
   eq(M().timeControlText(0, 0), "0 m · 0 min");
@@ -713,6 +738,7 @@ test("counter: a GPS jump is not counted as driving and makes the counter unsure
   t.update({ t: 1000000 + 21 * 1000, xy: [3000, 200], speed: null, course: null, sure: true });   // 2.8 km in 1 s
   eq(t.state().driven, before);
   eq(t.state().sinceSure, false);
+  eq(t.state().breaks, 1);                           // the time control turns unsure (security review H1)
   const st = run(t, drive([[3000, 200], [3000, 300]], 10, { t0: 1000000 + 22 * 1000 }));
   near(st.driven - before, 100, 1);
 });
@@ -721,8 +747,10 @@ test("counter: a gap of more than 5 s makes it unsure until the next intersectio
   const t = new (M().Tracker)(ix([[0, 50, 4], [0, 400, 4]]));
   run(t, drive([[0, 0], [0, 200]], 10));
   eq(t.state().sinceSure, true);
+  eq(t.state().breaks, 0);
   run(t, drive([[0, 260], [0, 300]], 10, { t0: 1000000 + 30 * 1000 }));
   eq(t.state().sinceSure, false);
+  eq(t.state().breaks, 1);
   const st = run(t, drive([[0, 300], [0, 500]], 10, { t0: 1000000 + 40 * 1000 }));
   eq(st.sinceSure, true);
   near(st.since, 100, 3);

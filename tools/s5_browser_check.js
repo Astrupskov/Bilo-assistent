@@ -184,7 +184,9 @@ function comparePanel(name, p, cp) {
   await page.click("#more-close");
   await page.click("#scales button[data-scale='10000']");
 
-  // Time control at the start of the drive.
+  // Time control at the start of the drive, once the car is there (the step from the old place is a jump).
+  await context.setGeolocation(Object.assign(await toLatLon(EXPECTED.route[0]), { accuracy: 4 }));
+  await page.waitForTimeout(600);
   await page.click("#tc-reset");
 
   // Record the tour: the driven track is drawn behind the car.
@@ -220,6 +222,9 @@ function comparePanel(name, p, cp) {
   const tcText = (await page.textContent("#tc-value")).trim();
   check("time control: about 850 m driven, 0 min", Math.abs(metres(tcText.split(" · ")[0]) - 850) <= 10 &&
     tcText.endsWith("· 0 min"), tcText);
+  check("time control: sure after a drive without GPS gaps",
+    !(await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure"))) &&
+    (await page.textContent("#tc-note")).trim() === "");
   await page.click("#tc-reset");
   await page.waitForTimeout(1200);
   check("'Tidskontrol' starts it again", (await page.textContent("#tc-value")).trim() === "0 m · 0 min",
@@ -230,8 +235,11 @@ function comparePanel(name, p, cp) {
   // An inaccurate reading greys the numbers (T9).
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 45 }));
   await page.waitForTimeout(800);
+  await page.waitForTimeout(400);                 // the time control is shown again every second
   let p = await panel(page);
   check("an unsure position greys the measurements", p.unsure && p.note.includes("Usikker position"), p.note);
+  check("an unsure position greys the time control too",
+    await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure")));
   await shot(page, "5-unsure.png");
 
   // Portrait iPad.
@@ -239,6 +247,19 @@ function comparePanel(name, p, cp) {
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 4 }));
   await page.waitForTimeout(800);
   await shot(page, "6-portrait.png");
+
+  // After the app is closed and opened again, driving in between is missing: the time control says so (H1).
+  await page.reload();
+  await page.waitForSelector("#measure:not([hidden])", { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  check("time control after a restart is unsure, with a note",
+    await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure")) &&
+    (await page.textContent("#tc-note")).includes("kan mangle"), await page.textContent("#tc-note"));
+  await page.click("#tc-reset");
+  await page.waitForTimeout(1200);
+  check("'Tidskontrol' makes it sure again",
+    !(await page.$eval("#tc-value", (e) => e.classList.contains("tc-unsure"))) &&
+    (await page.textContent("#tc-note")).trim() === "");
 
   const real = problems.filter((x) => !x.includes("ol.js.map"));
   check("no errors in the console (CSP or script)", real.length === 0, real.join(" | "));

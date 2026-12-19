@@ -322,6 +322,7 @@
     constructor(intersections) {
       this.ix = intersections || null;
       this.s = 0;                 // metres driven
+      this.breaks = 0;            // GPS gaps and jumps so far: metres may be missing
       this.track = [];            // [{s, xy}] while moving
       this.last = null;           // last sure fix used: {t, xy}
       this.heading = null;
@@ -433,6 +434,7 @@
       if (prev) {
         const dt = (fix.t - prev.t) / 1000;
         if (fix.t - prev.t > C.GAP_MS) {
+          this.breaks += 1;
           this.gapSinceEvent = true;
           this.headingGap = true;
         }
@@ -441,6 +443,7 @@
         moving = speed * 3.6 >= C.MOVE_MIN_KMH;
         if (step / dt * 3.6 > C.JUMP_KMH) {
           // The position jumped: start the track again from here, and say the numbers are unsure.
+          this.breaks += 1;
           this.gapSinceEvent = true;
           this.headingGap = true;
           this.track = [];
@@ -501,6 +504,7 @@
         sinceSure: e ? !this.gapSinceEvent : false,
         event: e ? { xy: e.xy, kind: e.kind } : null,
         driven: this.s,
+        breaks: this.breaks,
       };
     }
   }
@@ -526,9 +530,31 @@
 
   // The test line was drawn as 20 mm with ppi; the user measured measuredMm. The ppi that makes it right, or null
   // for a measurement that cannot be right (outside 10-40 mm).
+  // Also null when the result would leave PPI_MIN..PPI_MAX, the range read back from storage (security review L2).
   function correctedPpi(ppi, drawnMm, measuredMm) {
     if (!isNum(measuredMm) || measuredMm < drawnMm / 2 || measuredMm > drawnMm * 2) return null;
-    return ppi * drawnMm / measuredMm;
+    const next = ppi * drawnMm / measuredMm;
+    return okPpi(next) ? next : null;
+  }
+
+  const PPI_MIN = 50;
+  const PPI_MAX = 500;
+  function okPpi(v) {
+    return isNum(v) && v >= PPI_MIN && v <= PPI_MAX;
+  }
+
+  // The stored time control (JSON text or null), checked: {t0, metres, unsure} or null. A start time in the future
+  // is not believed (security review L3).
+  function parseTimeControl(text, now) {
+    let v;
+    try {
+      v = JSON.parse(text);
+    } catch (err) {
+      return null;
+    }
+    if (!v || typeof v !== "object" || !isNum(v.t0) || !isNum(v.metres) || v.metres < 0 || v.metres > 1e7) return null;
+    if (v.t0 > now + 60000) return null;
+    return { t0: v.t0, metres: v.metres, unsure: v.unsure === true };
   }
 
   function scaleText(scale) {
@@ -541,7 +567,7 @@
   }
 
   root.MEASURE = {
-    SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, scaleText, timeControlText,
+    SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, okPpi, parseTimeControl, scaleText, timeControlText,
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
     nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,
