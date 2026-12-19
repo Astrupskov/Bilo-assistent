@@ -13,6 +13,14 @@ early:
     checksums.json                         (S5) a SHA-256 for every 8 MiB piece of the file before this member
 Everything else in the folder (S2's road work folder, temp files, the user's own files) stays on the PC.
 
+S7: every complete extra map type (`maps` in the manifest) gets its own file `<package>.<type>.bilo`, imported on the
+iPad next to the main file ("Hent korttype"), so the iPad never needs room for all types at once in Files and in the
+app (product owner, 2026-12-19). Its members:
+    maptype.json                           the type's entry, with the main package's `created` and `area`, which tie
+                                           the file to its package
+    tiles/<type>_L<level>_<col>_<row>.png  coarse levels first, from <package>/maps/<type>/
+    checksums.json                         as in the main file
+
 Every member is a regular file with mode 0644, owner 0 and time 0, so the same package always gives the same bytes.
 The size is computed and checked before anything is written; the file is written through a temporary file next to
 it and replaces an older `.bilo` only on success.
@@ -30,7 +38,7 @@ from orens.fetch.tiles import TILE_PX
 from orens.fetch.wms import tile_max_bytes
 from orens.geo import replaced_on_success
 
-from . import package, tilegrid
+from . import maptypes, package, tilegrid
 
 SUFFIX = ".bilo"
 MAX_BYTES = 8 * 2 ** 30      # ASSUMPTION - confirm: 8 GiB; the iPad checks the same limit when importing
@@ -60,6 +68,19 @@ class PackError(ValueError):
     """The package cannot be packed; the message says why."""
 
 
+MAPTYPE = "maptype.json"
+MAPTYPE_MAX_BYTES = 64 * 2 ** 10
+TYPE_TILE_NAME = re.compile(r"(%s)_L([0-5])_(\d{1,6})_(\d{1,6})\.png" % "|".join(maptypes.TYPES))
+
+
+@dataclass(frozen=True)
+class TypeFile:
+    type: str
+    path: Path
+    tiles: int
+    bytes: int
+
+
 @dataclass(frozen=True)
 class Summary:
     path: Path
@@ -67,7 +88,8 @@ class Summary:
     bytes: int
     seconds: float
     skipped: int = 0                              # files in tiles/ that are not tiles of the grid
-    left_out: list = field(default_factory=list)  # parts present but not finished ("objects")
+    left_out: list = field(default_factory=list)  # parts present but not finished ("objects", "maps dtk50")
+    maps: list = field(default_factory=list)      # S7: TypeFile per extra map type
 
 
 def _regular(path):
@@ -143,13 +165,94 @@ def _piece_hashes(path, covered):
     return out
 
 
-def _write_member(tar, folder, name, size):
+def _write_member(tar, folder, name, size, source=None):
     info = tarfile.TarInfo(name)
     info.size, info.mode, info.mtime = size, 0o644, 0
     info.uid = info.gid = 0
     info.uname = info.gname = ""
-    with open(folder / name, "rb") as f:
+    if isinstance(source, bytes):
+        tar.addfile(info, io.BytesIO(source))
+        return
+    with open(source or folder / name, "rb") as f:
         tar.addfile(info, f)
+
+
+def _write_tar(out, members):
+    """Write the tar `out` from members [(name, size, source path or bytes)] and the checksums member last; the size
+    is checked against MAX_BYTES first. Written through a temporary file."""
+    sizes = [size for _, size, _ in members]
+    covered = sum(BLOCK + -(-n // BLOCK) * BLOCK for n in sizes)
+    total = _tar_size(sizes + [_checksums_size(covered)])
+    if total > MAX_BYTES:
+        raise PackError(f"the packed file {out.name} would be {total / 1e9:,.2f} GB, larger than "
+                        f"{MAX_BYTES / 1e9:,.2f} GB (the most the iPad app takes); choose a smaller area or fewer levels")
+    with replaced_on_success(out) as tmp:
+        with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
+            for name, size, source in members:
+                _write_member(tar, None, name, size, source)
+            tar.fileobj.flush()
+            if tar.offset != covered:
+                raise PackError("the packed file did not get the expected layout")
+            body = _checksums_json(covered, _piece_hashes(tmp, covered))
+            info = tarfile.TarInfo(CHECKSUMS)
+            info.size, info.mode, info.mtime = len(body), 0o644, 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(body))
+    return out.stat().st_size
+
+
+def _type_members(folder, manifest, t, entry):
+    """The members of a map type's file: maptype.json and its tiles, checked (T1, T2)."""
+    d = maptypes.type_folder(folder, t)
+    tiles = []
+    if d.is_dir() and not d.is_symlink():
+        for p in d.iterdir():
+            m = TYPE_TILE_NAME.fullmatch(p.name)
+            if _regular(p) and m and m.group(1) == t.name and int(m.group(2)) in t.levels:
+                tiles.append(p)
+    counts = entry.get("tiles")
+    expected = counts.get("total") if isinstance(counts, dict) else None
+    if isinstance(expected, bool) or not isinstance(expected, int) or not 0 < expected <= maptypes.MAX_TILES:
+        raise PackError(f"the manifest's {t.name} entry has no usable tile count; run `maps` again")
+    if len(tiles) != expected:
+        raise PackError(f"{t.label} has {len(tiles):,} tiles in {d}, but the manifest says {expected:,}; "
+                        "run `maps` again")
+    tiles.sort(key=lambda p: (-int(TYPE_TILE_NAME.fullmatch(p.name).group(2)),
+                              int(TYPE_TILE_NAME.fullmatch(p.name).group(4)),
+                              int(TYPE_TILE_NAME.fullmatch(p.name).group(3))))
+    head = {"format": 1, "type": t.name, "label": t.label, "kind": t.kind,
+            "package": {"created": manifest.get("created"), "area": manifest.get("area")},
+            "levels": entry.get("levels"), "grid": entry.get("grid"), "tiles": counts}
+    body = json.dumps(head, indent=2).encode("utf-8")
+    if len(body) > MAPTYPE_MAX_BYTES:
+        raise PackError(f"the {t.name} description is too large")
+    members = [(MAPTYPE, len(body), body)]
+    for p in tiles:
+        size = p.stat().st_size
+        _check_tile(p, size)
+        members.append((f"{package.TILES}/{p.name}", size, p))
+    return members
+
+
+def _pack_types(folder, manifest):
+    """(TypeFile list, left-out names) for the extra map types in the manifest."""
+    maps = manifest.get("maps")
+    done, left_out = [], []
+    if not isinstance(maps, dict):
+        return done, left_out
+    for name, entry in maps.items():
+        t = maptypes.TYPES.get(name)
+        if t is None or not isinstance(entry, dict):
+            continue
+        if entry.get("complete") is not True:
+            left_out.append(f"maps {name}")
+            continue
+        members = _type_members(folder, manifest, t, entry)
+        out = folder.parent / f"{folder.name}.{t.name}{SUFFIX}"
+        size = _write_tar(out, members)
+        done.append(TypeFile(t.name, out, len(members) - 1, size))
+    return done, left_out
 
 
 def pack_package(folder, *, clock=time.monotonic):
@@ -182,23 +285,7 @@ def pack_package(folder, *, clock=time.monotonic):
         elif size > PART_MAX_BYTES[name]:
             raise PackError(f"{name} in {folder} has {size:,} bytes, more than the iPad app takes "
                             f"({PART_MAX_BYTES[name]:,})")
-    covered = sum(BLOCK + -(-n // BLOCK) * BLOCK for n in sizes)
-    total = _tar_size(sizes + [_checksums_size(covered)])
-    if total > MAX_BYTES:
-        raise PackError(f"the packed file would be {total / 1e9:,.2f} GB, larger than {MAX_BYTES / 1e9:,.2f} GB "
-                        "(the most the iPad app takes); choose a smaller area or fewer levels")
     out = folder.parent / (folder.name + SUFFIX)
-    with replaced_on_success(out) as tmp:
-        with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
-            for name, size in zip(names, sizes):
-                _write_member(tar, folder, name, size)
-            tar.fileobj.flush()
-            if tar.offset != covered:
-                raise PackError("the packed file did not get the expected layout")
-            body = _checksums_json(covered, _piece_hashes(tmp, covered))
-            info = tarfile.TarInfo(CHECKSUMS)
-            info.size, info.mode, info.mtime = len(body), 0o644, 0
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            tar.addfile(info, io.BytesIO(body))
-    return Summary(out, tiles, out.stat().st_size, clock() - start, skipped, left_out)
+    size = _write_tar(out, [(n, s, folder / n) for n, s in zip(names, sizes)])
+    type_files, types_left_out = _pack_types(folder, manifest)
+    return Summary(out, tiles, size, clock() - start, skipped, left_out + types_left_out, type_files)

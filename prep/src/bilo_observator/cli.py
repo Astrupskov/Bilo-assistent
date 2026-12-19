@@ -222,6 +222,76 @@ def _intersections(args):
     return 0
 
 
+def _maps(args):
+    try:
+        orens_link.ensure_importable()
+    except ImportError as e:
+        print(f"Error: O-Rens: not usable ({e})")
+        return 2
+    from orens.fetch import FetchError, FetchStopped
+
+    from . import maptypes, package
+    try:
+        types = maptypes.parse_types(args.types)
+        area = package.read_manifest(args.package).get("area")
+        missing = {t.name: sum(1 for b in maptypes.plan(t, area)[0] if not maptypes.block_done(args.package, t, b))
+                   for t in types}
+    except (maptypes.MapTypeError, package.PackageError) as e:
+        print(f"Error: {e}")
+        return 2
+    except ValueError as e:                     # the area in the manifest (AreaError)
+        print(f"Error: the package's area cannot be used: {e}")
+        return 2
+    key = None
+    if any(missing.values()):
+        key = _api_key()
+        if not key:
+            print("Error: no Datafordeler API key found, and map tiles must be fetched. Save it in Bilo-Kort (the "
+                  "same key is used), or set your key variable for this command as you do for O-Rens.")
+            return 2
+    _stop["asked"] = False
+    old_handler = signal.signal(signal.SIGINT, _on_ctrl_c)
+    done = []
+    try:
+        for t in types:
+            print(f"{t.label}: {missing[t.name]:,} blocks to make", flush=True)
+            s = maptypes.fetch_type(args.package, t, key, stop=lambda: _stop_requested(),
+                                    progress=_print_maps_progress)
+            if not s.complete:
+                print(f"Stopped in {t.label}. Run the same command again to continue.")
+                return 3
+            done.append(s)
+            print(f"{t.label}: {s.tiles:,} tiles, {s.bytes / 1e6:,.1f} MB. Time: {_duration(s.seconds)}", flush=True)
+    except (FetchStopped, KeyboardInterrupt):
+        print("Stopped. The finished blocks are kept; run the same command again to continue.")
+        return 3
+    except maptypes.MapTypeError as e:
+        print(f"Error: {e}")
+        return 2
+    except FetchError as e:
+        print(f"Fetch stopped: {e}\nThe finished blocks are kept; run the same command again to continue.")
+        return 1
+    except (OSError, sqlite3.Error) as e:
+        print(f"Fetch stopped: could not write the map tiles ({getattr(e, 'strerror', None) or e}).\n"
+              "The finished blocks are kept; run the same command again to continue.")
+        return 1
+    except ValueError as e:                     # O-Rens's VectorFileError: an answer it cannot store
+        print(f"Fetch stopped: the service's answer could not be stored ({_printable(e)}).\n"
+              "The finished blocks are kept; run the same command again to continue.")
+        return 1
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+    print(f"Done: {', '.join(s.type for s in done)}. Run `pack` to make the files for the iPad.")
+    return 0
+
+
+def _print_maps_progress(p):
+    if p.done % 10 and p.done != p.total:
+        return
+    left = (p.total - p.done) * p.seconds / p.made if p.made else None
+    print(f"{p.done:,}/{p.total:,} blocks, about {_duration(left) if left is not None else '?'} left", flush=True)
+
+
 def _pack(args):
     try:
         orens_link.ensure_importable()
@@ -242,7 +312,11 @@ def _pack(args):
         print(f"  {s.skipped:,} other files in tiles/ were left out")
     for part in s.left_out:
         print(f"  {part}: not finished, left out (run `{part}` again, then `pack`)")
-    print("Copy this one file to the iPad (Files app) and choose it under \"Hent løbspakke\".")
+    print("Copy this file to the iPad (Files app) and choose it under \"Hent løbspakke\".")
+    if s.maps:
+        print("Map types, one file each; copy them too and choose each under \"Hent korttype\" after the package:")
+        for f in s.maps:
+            print(f"  {f.path}  ({f.tiles:,} tiles, {f.bytes / 1e6:,.1f} MB)")
     return 0
 
 
@@ -275,6 +349,15 @@ def build_parser():
                                    "road block is fetched.")
     i.add_argument("--package", required=True, help="the race package folder (made by `fetch`)")
     i.set_defaults(func=_intersections)
+    m = sub.add_parser("maps", help="add more map types (DTK50, DTK100, Vektor) to a race package",
+                       description="Fetch more map types for a complete race package's area, at the levels the iPad's "
+                                   "scales need, into <package>/maps/<type>/. Vektor is drawn on the PC from GeoDanmark "
+                                   "with Bilo-Kort's Vektor map. Stop with Ctrl+C; the same command continues later. "
+                                   "Works offline once everything is there.")
+    m.add_argument("--package", required=True, help="the race package folder (fetched completely)")
+    m.add_argument("--types", nargs="+", required=True, metavar="TYPE",
+                   help="one or more of: dtk50 dtk100 vektor")
+    m.set_defaults(func=_maps)
     k = sub.add_parser("pack", help="pack a finished race package into one .bilo file for the iPad (offline)",
                        description="Write a complete race package (tiles, and the intersections and objects when "
                                    "they are there) as one file <package>.bilo next to the folder, for the iPad app's "
