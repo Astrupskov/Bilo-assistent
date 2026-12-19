@@ -457,10 +457,16 @@ async function nextLookup() {
   if (m !== measures) return;
   // S8: the next junctions along the road the car is on, in its driving direction.
   let ahead = null;
-  if (m.roads && m.ix && st.headingKnown && !st.offRoad) {
-    const on = ROADS.match(m.roads, xy, st.heading);
-    ahead = on ? ROADS.aheadAt(m.roads, m.ix, on) : null;
+  try {
+    if (m.roads && m.ix && st.headingKnown && !st.offRoad) {
+      const on = ROADS.match(m.roads, xy, st.heading);
+      ahead = on ? ROADS.aheadAt(m.roads, m.ix, on) : null;
+    }
+  } catch (err) {
+    ahead = null;              // security review L4: a bad road file must not stop the labels
   }
+  // The names are worked out now, while the object reader is known to be there (security review L4).
+  if (m.objects) found = found.map((o) => Object.assign({}, o, { name: MEASURE.landmarkName(o.types, m.objects.meta.types) }));
   showMeasures({ xy, st, found, ahead }, sure);
   if (measurePending) nextLookup();
 }
@@ -488,7 +494,7 @@ function showMeasures(r, sure) {
     at: o.at,
     text: MEASURE.objectLabel(st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : null,
       MEASURE.distText(o.d)),
-    name: MEASURE.landmarkName(o.types, m.objects.meta.types),   // not drawn: the map symbol shows it; read by the browser check
+    name: o.name,   // not drawn: the map symbol shows it; read by the browser check
     sure: sure && (!st.headingKnown || st.headingSure),
   }));
   const junctions = (ahead || []).map((a) => ({ xy: a.xy, text: MEASURE.distText(a.d), sure: sure && st.headingSure }));

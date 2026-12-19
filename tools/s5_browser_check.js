@@ -249,6 +249,12 @@ function comparePanel(name, p, cp) {
 
   check("there is no button that turns the map", (await page.$("#rotate")) === null);
 
+  // Security review L1: when no new reading comes (a tunnel), every label turns grey once the reading is stale.
+  await page.waitForTimeout(6500);
+  const stale = await panel(page);
+  check("a stale reading greys every label on the map", stale.labels.length > 0 &&
+    stale.greyLabels === stale.labels.length, `${stale.greyLabels}/${stale.labels.length}`);
+
   // An inaccurate reading greys the numbers (T9).
   await context.setGeolocation(Object.assign(await toLatLon(route[route.length - 1]), { accuracy: 45 }));
   await page.waitForTimeout(800);

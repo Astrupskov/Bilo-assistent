@@ -264,6 +264,7 @@
         });
         const places = MEASURE.placeLabels(labels, [{ x0: -12, x1: 12, y0: -12, y1: 12 }]);   // the car's dot
         labels.forEach((l, k) => {
+          if (places[k].hidden) return;
           const f = new ol.Feature(new ol.geom.Point(l.xy));
           f.setStyle(labelStyle(l.text, l.kind, l.colour, places[k]));
           features.push(f);

@@ -1304,6 +1304,20 @@ test("S9 labels: a label moved away from another label does not land on its own 
   if (boxesOverlap(got[1].box, got[0].box)) throw new Error("labels overlap");
 });
 
+test("S9 labels (security review L2): 9 crowded labels never overlap; the ones without room are left out", () => {
+  const items = [];
+  for (let k = 0; k < 9; k++) items.push({ x: 30 + k * 3, y: k * 2, w: 110, h: 22, u: [1, 0], gap: 20, ring: 10 });
+  const got = M().placeLabels(items, [{ x0: -12, x1: 12, y0: -12, y1: 12 }]);
+  const shown = got.filter((g) => !g.hidden);
+  eq(got[0].hidden, undefined);
+  for (let a = 0; a < shown.length; a++) {
+    for (let b = a + 1; b < shown.length; b++) {
+      if (boxesOverlap(shown[a].box, shown[b].box)) throw new Error(`labels ${a} and ${b} overlap`);
+    }
+  }
+  if (shown.length === got.length) throw new Error("expected some labels to be left out");
+});
+
 test("S9 labels: object text is direction and distance", () => {
   eq(M().objectLabel("H 45°", "320 m"), "45° · 320 m");
   eq(M().objectLabel("V 108°", "63 m"), "108° · 63 m");

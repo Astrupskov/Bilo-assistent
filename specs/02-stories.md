@@ -833,3 +833,7 @@ there is one (answer 2).
   labels on the map (counter, junctions ahead, the 3 things, no overlap, grey when unsure, the panel upright);
   screenshots in `out/s5/` and `out/s7/`. Full quick suite 452 passed, 2 skipped (no prep change).
 - Text sizes: 26 px counter, 20 px map things, 18 px junctions, with a white edge; to be checked on a drive.
+- Security review (2026-12-19): no high or medium findings. Fixed with tests: L1 a stale reading greys every label
+  (browser check); L2 a label with no free place is left out instead of drawn over another; L4 the names are taken
+  when the objects are found and a failing look ahead no longer stops the labels. L3 (no "H"/"V" on a north-up map) is
+  your decision; check on the drive that the side is clear when driving south.

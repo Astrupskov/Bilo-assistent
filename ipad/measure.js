@@ -568,7 +568,7 @@
   // gap (from the mark's centre to the text), ring (the mark's radius, kept free of other labels; optional)}], most
   // important first. A mark left or right of the car gets its text on that side, level with it; one above or below
   // gets it centred above or below. A label that would cover an earlier label or another mark is moved up or down by
-  // one line, then to the mark's other sides, then by more whole lines (at most 4); if nothing is free it stays where it was. Its own mark and the `free` boxes (the car) are
+  // one line, then to the mark's other sides, then by more whole lines (at most 4); if nothing is free it is left out (hidden: true). Its own mark and the `free` boxes (the car) are
   // kept clear too. Returns [{align ("left" | "right" | "center"),
   // dx, dy (the text's anchor from the mark, the middle of its left, right or centre edge), box}] in item order.
   function placeLabels(items, free) {
@@ -607,7 +607,8 @@
           break;
         }
       }
-      if (!best) best = { align, dx, dy, box: labelBox(it, align, dx, dy) };
+      // No free place: the label is left out rather than drawn over another (security review L2).
+      if (!best) return { align, dx, dy, box: labelBox(it, align, dx, dy), hidden: true };
       placed.push(best.box);
       return best;
     });
