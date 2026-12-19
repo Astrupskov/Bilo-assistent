@@ -1,4 +1,5 @@
 """S7: the `maps` command (fake WMS at orens.fetch.wms.urlopen; the key from a fake key helper)."""
+import re
 import io
 import json
 import urllib.parse
@@ -107,5 +108,6 @@ def test_vektor_prints_its_fetch_progress(tmp_path, key, monkeypatch, capsys):
     assert cli.main(["maps", "--package", str(folder), "--types", "vektor"]) == 0
     out = capsys.readouterr().out
     assert "First the GeoDanmark data is fetched" in out
-    assert "Vektor data: block 1 of" in out and "fetched" in out
+    assert "3 blocks at a time" in out
+    assert re.search(r"Vektor data: (\d+) of \1 blocks fetched", out)
     assert "blocks made" in out and FAKE_KEY not in out

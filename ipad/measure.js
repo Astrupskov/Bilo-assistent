@@ -544,6 +544,82 @@
     }
   }
 
+  // ---------- S9: numbers on the map (product owner, 2026-12-19) ----------
+
+  // The unit vector on the screen (x right, y down) from the car to a mark at `at` (both in grid metres, y north):
+  // its label goes on that side, away from the car and the line to it. A mark on the car: to the right.
+  function awayFromCar(car, at) {
+    const dx = at[0] - car[0], dy = car[1] - at[1];
+    const d = Math.hypot(dx, dy);
+    return d > 1e-9 ? [dx / d, dy / d] : [1, 0];
+  }
+
+  function overlaps(a, b) {
+    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  }
+
+  function labelBox(it, align, dx, dy) {
+    const x = it.x + dx, y = it.y + dy;
+    const x0 = align === "left" ? x : align === "right" ? x - it.w : x - it.w / 2;
+    return { x0, x1: x0 + it.w, y0: y - it.h / 2, y1: y + it.h / 2 };
+  }
+
+  // Places labels beside their marks. items: [{x, y (the mark on the screen), w, h (the text's size), u (awayFromCar),
+  // gap (from the mark's centre to the text), ring (the mark's radius, kept free of other labels; optional)}], most
+  // important first. A mark left or right of the car gets its text on that side, level with it; one above or below
+  // gets it centred above or below. A label that would cover an earlier label or another mark is moved up or down by
+  // one line, then to the mark's other sides, then by more whole lines (at most 4); if nothing is free it is left out (hidden: true). Its own mark and the `free` boxes (the car) are
+  // kept clear too. Returns [{align ("left" | "right" | "center"),
+  // dx, dy (the text's anchor from the mark, the middle of its left, right or centre edge), box}] in item order.
+  function placeLabels(items, free) {
+    const rings = items.filter((it) => it.ring > 0).map((it) => ({
+      it, box: { x0: it.x - it.ring, x1: it.x + it.ring, y0: it.y - it.ring, y1: it.y + it.ring },
+    }));
+    const placed = [];
+    return items.map((it) => {
+      const [ux, uy] = it.u;
+      let align, dx, dy;
+      if (Math.abs(ux) >= 0.38) {
+        align = ux > 0 ? "left" : "right";
+        dx = Math.round(Math.sign(ux) * it.gap);
+        dy = Math.round(uy * it.gap) || 0;
+      } else {
+        align = "center";
+        dx = 0;
+        dy = Math.round(Math.sign(uy || 1) * (it.gap + it.h / 2));
+      }
+      const step = it.h + 2;
+      const shift = (k) => ({ align, dx, dy: dy + k * step });
+      const g = Math.round(it.gap);
+      const v = Math.round(it.gap + it.h / 2);
+      // Beside the mark first, then one line up or down, then the other sides of the mark, then further lines.
+      const other = align === "center"
+        ? [{ align: "right", dx: -g, dy: 0 }, { align: "left", dx: g, dy: 0 }]
+        : [{ align: "center", dx: 0, dy: v }, { align: "center", dx: 0, dy: -v }];
+      const tries = [shift(0), shift(1), shift(-1), ...other, shift(2), shift(-2), shift(3), shift(-3), shift(4), shift(-4)];
+      let best = null;
+      for (const t of tries) {
+        const box = labelBox(it, t.align, t.dx, t.dy);
+        const hit = placed.some((b) => overlaps(b, box)) || rings.some((r) => overlaps(r.box, box)) ||
+          (free || []).some((b) => overlaps(b, box));
+        if (!hit) {
+          best = Object.assign({}, t, { box });
+          break;
+        }
+      }
+      // No free place: the label is left out rather than drawn over another (security review L2).
+      if (!best) return { align, dx, dy, box: labelBox(it, align, dx, dy), hidden: true };
+      placed.push(best.box);
+      return best;
+    });
+  }
+
+  // "45° · 320 m" beside a map thing's ring, without "H"/"V" (product owner, 2026-12-19: the ring's side of the car
+  // shows it); only the distance while the driving direction is not known.
+  function objectLabel(angle, distance) {
+    return angle ? `${angle.replace(/^[HV] /, "")} · ${distance}` : distance;
+  }
+
   // ---------- fixed map scales (product owner, 2026-12-18) ----------
 
   const SCALES = [1000, 2000, 5000, 10000, 20000];
@@ -603,6 +679,7 @@
 
   root.MEASURE = {
     SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, okPpi, parseTimeControl, scaleText, timeControlText, aheadText,
+    awayFromCar, placeLabels, objectLabel,
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
     nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,

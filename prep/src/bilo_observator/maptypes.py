@@ -22,8 +22,10 @@ import io
 import math
 import os
 import sqlite3
+import threading
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -279,6 +281,10 @@ class VectorProgress:
     layer: str           # the layer being fetched ("" when the block is done)
     features: int        # features of that layer so far
     seconds: float       # since the run started
+    fetched: int = 0     # vector blocks finished in this run
+
+
+VECTOR_PARALLEL = 3      # vector blocks fetched at the same time (product owner, 2026-12-19: GeoDanmark is the wait)
 
 
 class _VectorStores:
@@ -289,27 +295,52 @@ class _VectorStores:
         self.folder, self.t, self.api_key, self.stop = folder, t, api_key, stop
         self.open = {}
 
-    def fetch(self, vbs, progress=None, clock=time.monotonic):
-        """Fetch the GeoDanmark data of the vector blocks `vbs` that are not on disk yet, one block at a time
-        (Bilo-Kort's fetch_vector: one request at a time). progress(VectorProgress) after each page and layer."""
+    def fetch(self, vbs, progress=None, clock=time.monotonic, parallel=VECTOR_PARALLEL):
+        """Fetch the GeoDanmark data of the vector blocks `vbs` that are not on disk yet, `parallel` blocks at a time
+        (each with Bilo-Kort's fetch_vector, one request at a time within a block). progress(VectorProgress) after
+        each page and layer, from one thread at a time. The first error stops the other blocks and is raised."""
         from orens.fetch import fetch_vector
         todo = [vb for vb in vbs if not _vector_ready(vector_file(self.folder, self.t, *vb))]
         if todo and not self.api_key:
             raise MapTypeError("no Datafordeler API key: the Vektor data of this area is not fetched yet")
         start = clock()
-        for k, vb in enumerate(todo, 1):
-            state = {"done": 0, "n": 0}
+        lock, failed = threading.Lock(), threading.Event()
+        fetched, first = [0], []
 
-            def layers(done, n, k=k, state=state):
-                state["done"], state["n"] = done, n
-                if progress is not None:
-                    progress(VectorProgress(k, len(todo), done, n, "", 0, clock() - start))
+        def report(k, done, n, layer, features):
+            if progress is not None:
+                with lock:
+                    progress(VectorProgress(k, len(todo), done, n, layer, features, clock() - start, fetched[0]))
 
-            def pages(i, n, layer, features, k=k, state=state):
-                if progress is not None:
-                    progress(VectorProgress(k, len(todo), i, n, layer, features, clock() - start))
-            fetch_vector(vector_bbox(self.t, *vb), vector_file(self.folder, self.t, *vb), self.api_key,
-                         progress=layers, layer_progress=pages, stop=self.stop)
+        def stopped():
+            return failed.is_set() or (self.stop is not None and self.stop())
+
+        def one(k, vb):
+            def layers(done, n):
+                if done == n:
+                    with lock:
+                        fetched[0] += 1
+                report(k, done, n, "", 0)
+
+            def pages(i, n, layer, features):
+                report(k, i, n, layer, features)
+            if failed.is_set():
+                return
+            try:
+                fetch_vector(vector_bbox(self.t, *vb), vector_file(self.folder, self.t, *vb), self.api_key,
+                             progress=layers, layer_progress=pages, stop=stopped)
+            except BaseException as e:
+                with lock:
+                    if not failed.is_set():
+                        first.append(e)        # the real error, not the others' "stopped"
+                        failed.set()
+                raise
+
+        with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
+            for f in [pool.submit(one, k, vb) for k, vb in enumerate(todo, 1)]:
+                f.exception()
+        if first:
+            raise first[0]
         return len(todo)
 
     def get(self, vb):

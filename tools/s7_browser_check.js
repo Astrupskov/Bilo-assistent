@@ -131,7 +131,7 @@ async function buttons(page) {
     files.join(", "));
   await page.click("#more-close");
 
-  // The choice in the top bar: the newest import is shown; each button switches type, place and scale stay.
+  // The choice in the right panel: the newest import is shown; each button switches type, place and scale stay.
   check("map type buttons", JSON.stringify(await buttons(page)) === JSON.stringify(["DTK25", "DTK50", "DTK100*", "Vektor", "Høje MB", "Lave MB"]),
     JSON.stringify(await buttons(page)));
   let t = await centreTile(page);

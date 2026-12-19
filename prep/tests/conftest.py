@@ -11,3 +11,10 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", blocked)
     monkeypatch.setattr(socket, "getaddrinfo", blocked)
+
+
+@pytest.fixture(autouse=True)
+def no_real_onedrive(monkeypatch):
+    """`pack` copies to the real OneDrive folder by default: tests never see it, so nothing lands in the cloud."""
+    for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        monkeypatch.delenv(name, raising=False)

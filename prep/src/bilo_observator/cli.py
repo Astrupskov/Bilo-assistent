@@ -255,7 +255,7 @@ def _maps(args):
     try:
         for t in types:
             print(f"{t.label}: {missing[t.name]:,} blocks to make" + (
-                ". First the GeoDanmark data is fetched (it can take long; a line at least every "
+                f". First the GeoDanmark data is fetched, {maptypes.VECTOR_PARALLEL} blocks at a time (it can take long; a line at least every "
                 f"{PRINT_EVERY_S:.0f} s), then the blocks are drawn" if t.kind == "vector" and missing[t.name] else ""),
                 flush=True)
             _last_print["t"] = None
@@ -315,11 +315,12 @@ def _print_vector_progress(p):
     if not _due(p.seconds, block_done):
         return
     if block_done:
-        print(f"Vektor data: block {p.block} of {p.blocks} fetched ({_duration(p.seconds)} so far)", flush=True)
+        print(f"Vektor data: {p.fetched} of {p.blocks} blocks fetched ({_duration(p.seconds)} so far)", flush=True)
     else:
         where = f"layer {p.layers_done + 1} of {p.layers}" + (f" ({p.layer}, {p.features:,} objects so far)"
                                                                if p.layer else "")
-        print(f"Vektor data: block {p.block} of {p.blocks}, {where}, {_duration(p.seconds)} so far", flush=True)
+        print(f"Vektor data: {p.fetched} of {p.blocks} blocks fetched; block {p.block}: {where}, "
+              f"{_duration(p.seconds)} so far", flush=True)
 
 
 def _pack(args):
@@ -342,11 +343,35 @@ def _pack(args):
         print(f"  {s.skipped:,} other files in tiles/ were left out")
     for part in s.left_out:
         print(f"  {part}: not finished, left out (run `{part}` again, then `pack`)")
-    print("Copy this file to the iPad (Files app) and choose it under \"Hent løbspakke\".")
     if s.maps:
-        print("Map types, one file each: copy them too, and choose each under \"Hent løbspakke\" after the package:")
+        print("Map types, one file each (choose each under \"Hent løbspakke\" after the package):")
         for f in s.maps:
             print(f"  {f.path}  ({f.tiles:,} tiles, {f.bytes / 1e6:,.1f} MB)")
+    return _to_onedrive(args, [s.path] + [f.path for f in s.maps])
+
+
+def _to_onedrive(args, paths):
+    """Standard (product owner, 2026-12-19): every packed file also goes to <OneDrive>\\Bilo-Assistent for the iPad."""
+    from . import onedrive
+    if args.no_onedrive:
+        print("Not copied to OneDrive (--no-onedrive). Copy the files to the iPad and choose them under "
+              "\"Hent løbspakke\".")
+        return 0
+    folder = args.onedrive or onedrive.default_folder()
+    if folder is None:
+        print("OneDrive: no OneDrive folder found on this PC, nothing copied. Give the folder with --onedrive, "
+              "or copy the files to the iPad yourself.")
+        return 0
+    try:
+        copied = onedrive.copy_files(paths, folder)
+    except onedrive.OneDriveError as e:
+        print(f"Error: OneDrive: {e}\nThe packed files next to the package are fine; copy them by hand or run "
+              f"`pack` again.")
+        return 1
+    print(f"OneDrive: {folder}")
+    for c in copied:
+        print(f"  {c.path.name}: {'copied' if c.changed else 'already there, unchanged'}")
+    print("On the iPad: when OneDrive has synced, choose the files under \"Hent løbspakke\".")
     return 0
 
 
@@ -391,8 +416,13 @@ def build_parser():
     k = sub.add_parser("pack", help="pack a finished race package into one .bilo file for the iPad (offline)",
                        description="Write a complete race package (tiles, and the intersections and objects when "
                                    "they are there) as one file <package>.bilo next to the folder, for the iPad app's "
-                                   "\"Hent løbspakke\". Works offline.")
+                                   "\"Hent løbspakke\", and copy them to <OneDrive>\\Bilo-Assistent for the iPad. "
+                                   "Works offline.")
     k.add_argument("--package", required=True, help="the race package folder (fetched completely)")
+    d = k.add_mutually_exclusive_group()
+    d.add_argument("--onedrive", metavar="FOLDER", help="copy the packed files to this folder instead of the "
+                   "standard <OneDrive>\\Bilo-Assistent")
+    d.add_argument("--no-onedrive", action="store_true", help="do not copy the packed files to OneDrive")
     k.set_defaults(func=_pack)
     return p
 

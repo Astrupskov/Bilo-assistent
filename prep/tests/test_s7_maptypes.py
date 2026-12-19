@@ -416,3 +416,63 @@ def test_only_the_planned_resample_warning_is_hidden(tmp_path, monkeypatch):
         with pytest.raises(RuntimeError):
             maptypes._raster_block(_package(tmp_path), t, maptypes.blocks(t, AREA)[0], FAKE_KEY)
     assert [str(w.message) for w in seen] == ["something else"]
+
+
+def _fake_vector_fetch(monkeypatch, behave):
+    import orens.fetch
+    monkeypatch.setattr(orens.fetch, "fetch_vector", behave)
+
+
+def test_vektor_fetches_3_blocks_at_a_time_and_reports_from_one_thread_at_a_time(tmp_path, monkeypatch):
+    """Product owner, 2026-12-19: 3 vector blocks at the same time (GeoDanmark is the wait)."""
+    import threading
+    import time as _time
+    lock, running, most, inside = threading.Lock(), [0], [0], [0]
+
+    def fetch(bbox, out, key, progress=None, layer_progress=None, stop=None):
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        for layer in range(3):
+            layer_progress(layer, 3, "vejmidte", layer)
+            _time.sleep(0.02)
+            progress(layer + 1, 3)
+        with lock:
+            running[0] -= 1
+    _fake_vector_fetch(monkeypatch, fetch)
+    seen = []
+
+    def progress(p):
+        inside[0] += 1
+        assert inside[0] == 1                        # never two callbacks at once
+        seen.append(p)
+        _time.sleep(0.001)
+        inside[0] -= 1
+    stores = maptypes._VectorStores(_package(tmp_path), TYPES["vektor"], FAKE_KEY, None)
+    assert stores.fetch([(c, 0) for c in range(7)], progress) == 7
+    assert most[0] == maptypes.VECTOR_PARALLEL == 3
+    assert [p.fetched for p in seen if p.layers_done == p.layers and not p.layer] == list(range(1, 8))
+    assert all(b.seconds >= a.seconds for a, b in zip(seen, seen[1:]))
+
+
+def test_a_failing_vector_block_stops_the_others_and_its_error_is_raised(tmp_path, monkeypatch):
+    import threading
+    from orens.fetch import FetchError
+    started = []
+    lock = threading.Lock()
+
+    def fetch(bbox, out, key, progress=None, layer_progress=None, stop=None):
+        with lock:
+            started.append(bbox)
+            n = len(started)
+        if n == 1:
+            raise FetchError("server said no")
+        for _ in range(200):
+            if stop():
+                raise FetchError("stopped")
+            threading.Event().wait(0.005)
+    _fake_vector_fetch(monkeypatch, fetch)
+    stores = maptypes._VectorStores(_package(tmp_path), TYPES["vektor"], FAKE_KEY, None)
+    with pytest.raises(FetchError, match="server said no"):
+        stores.fetch([(c, 0) for c in range(9)])
+    assert len(started) <= 3                          # the queued blocks were not started
