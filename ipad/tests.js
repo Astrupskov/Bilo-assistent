@@ -1088,6 +1088,48 @@ test("counter (S8): without road lines (an older package) nothing is said about 
   eq(st.sinceKind, null);
 });
 
+test("roads (security review M1): a cell with too many points, a repeated point or a far point is refused", () => {
+  const refused = (lines) => {
+    try { roadsOf(lines); } catch (e) { if (e.code === "BAD_ROADS") return; throw e; }
+    throw new Error("not refused");
+  };
+  const many = [];
+  for (let k = 0; k < 26000; k++) many.push([[0, k * 0.01 % 50], [1 + k * 0.01 % 50, 1]]);
+  refused(many);                                                    // 52,000 points in one cell
+  refused([[[0, 0], [0, 0], [10, 0]]]);                             // a repeated point
+  refused([[[0, 0], [0, 60000]]]);                                  // 60 km outside
+});
+
+test("roads (security review M1): a look ahead over many lines meeting at one point ends quickly", () => {
+  const lines = [[[0, -100], [0, 0]]];
+  for (let k = 0; k < 2000; k++) lines.push([[0, 0], [Math.sin(k) * 50, 10 + Math.abs(Math.cos(k)) * 50]]);
+  const r = roadsOf(lines);
+  const junctions = ix([[0, 0, 3]]);
+  const t0 = Date.now();
+  const got = RD().ahead(r, junctions, RD().match(r, [0, -50], 0));
+  eq(Math.round(got[0]), 50);
+  eq(Date.now() - t0 < 2000, true);
+});
+
+test("roads (security review L1): the look ahead stops where the road only goes on with a sharp turn", () => {
+  // North to a T at y = 100 (east and west, 90°), with a junction further along the east arm.
+  const r = roadsOf([[[0, 0], [0, 100]], [[0, 100], [300, 100]], [[0, 100], [-300, 100]], [[300, 100], [300, 300]],
+    [[300, 100], [600, 100]]]);
+  const got = RD().ahead(r, ix([[0, 100, 3], [300, 100, 3]]), RD().match(r, [0, 20], 0));
+  eq(got.map(Math.round).join(","), "80");
+});
+
+test("counter (security review M2): leaving the road during a GPS gap makes the counter unsure", () => {
+  const r = roadsOf([[[0, -500], [0, 500]]]);
+  const t = new (M().Tracker)(null, r);
+  run(t, drive([[0, -450], [0, 0]], 10));
+  // 20 s without GPS while the car turns off, then on along a field track.
+  const st = run(t, drive([[150, 0], [300, 0]], 10, { t0: 1000000 + 66 * 1000 }));
+  eq(st.offRoad, true);
+  eq(st.sinceKind, "vej");
+  eq(st.sinceSure, false);
+});
+
 const failed = results.filter((r) => !r.ok);
 const list = document.getElementById("results");
 for (const r of results) {

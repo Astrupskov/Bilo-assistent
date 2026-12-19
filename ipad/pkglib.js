@@ -20,7 +20,7 @@
     "objects-index": MIB,
     "objects-bin": 500 * MIB,  // S3's hard limit
     intersections: 64 * MIB,
-    roads: 200 * MIB,          // S8: prep/pack.py PART_MAX_BYTES["roads/roads.bin"]
+    roads: 100 * MIB,          // S8: prep/pack.py PART_MAX_BYTES["roads/roads.bin"]
     checksums: MIB,            // S5: prep/pack.py PART_MAX_BYTES["checksums.json"]
   };
   const PIECE_BYTES = 8 * MIB; // S5: prep/pack.py PIECE_BYTES; the worker copies in pieces of this size

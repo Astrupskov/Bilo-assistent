@@ -287,7 +287,7 @@ async function openMeasures(c, index, file) {
     if (index.files.intersections) {
       ix = new MEASURE.Intersections(JSON.parse(await sliceText(file, index.files.intersections)), c.pkg.area);
     }
-    if (index.files.roads) {                     // S8: the road lines, held in memory (about 15-40 MB for a race)
+    if (index.files.roads) {                     // S8: the road lines, held in memory (about 15-40 MB for a race; at most 100 MiB)
       const [at, size] = index.files.roads;
       m.roads = new ROADS.Roads(new Uint8Array(await file.slice(at, at + size).arrayBuffer()));
     }

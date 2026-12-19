@@ -204,8 +204,9 @@ def _intersections(args):
         all_roads = roads.read_roads(args.package, area)
         points = intersections.find(all_roads, area)
         per_class = intersections.class_counts(all_roads)
+        # S8: the road lines for the iPad first, so a refused road file never leaves new intersections beside an old one.
+        roads_path = roadlines.write_roads(args.package, area, all_roads)
         path = intersections.write_intersections(args.package, area, points, per_class, fetch_seconds=f.seconds)
-        roads_path = roadlines.write_roads(args.package, area, all_roads)       # S8: the road lines for the iPad
         n_lines = package.read_manifest(args.package)[roadlines.KEY]["lines"]
     except (roads.RoadsError, package.PackageError, roadlines.RoadLinesError) as e:
         print(f"Error: {e}")

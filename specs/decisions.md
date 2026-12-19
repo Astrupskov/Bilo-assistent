@@ -66,3 +66,5 @@
   every road for 30 m of driving, counted from the last reading within 5 m of a road; junctions ahead follow the
   line most straight on, at most 5 junctions and 5 km. The road lines are written by `intersections` (not `pack`), so
   `pack` stays a plain packer; re-running `intersections` needs no fetch and no key.
+- 2026-12-19 (agent; confirm): after the S8 security review, the look ahead stops where the road only goes on with a
+  turn sharper than 60° (the car's road ends there); the road file is at most 100 MiB.

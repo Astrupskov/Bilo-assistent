@@ -346,7 +346,7 @@
       this.passed = new Map();    // id -> xy of intersections already counted
       this.turnSeenAt = null;     // s where a turn was first seen, waiting TURN_SETTLE_M before its place is fixed
       this.noTurnBefore = 0;      // the turn finder looks only at track after this s
-      this.gapSinceEvent = false;
+      this.gapS = null;           // s at the end of the last GPS gap or jump: an event before it is unsure
     }
 
     // The track point at distance s along it (linear between points), or null outside the kept track.
@@ -390,7 +390,6 @@
     setEvent(s, xy, kind) {
       if (this.event && this.event.s > s) return;
       this.event = { s, xy, kind };
-      this.gapSinceEvent = false;
     }
 
     passIntersections(xy) {
@@ -460,11 +459,12 @@
       const prev = this.last;
       if (prev && fix.t <= prev.t) return this.state();
       let moving = true;
+      let gap = false;
       if (prev) {
         const dt = (fix.t - prev.t) / 1000;
         if (fix.t - prev.t > C.GAP_MS) {
           this.breaks += 1;
-          this.gapSinceEvent = true;
+          gap = true;
           this.headingGap = true;
         }
         const step = dist(prev.xy, fix.xy);
@@ -473,7 +473,7 @@
         if (step / dt * 3.6 > C.JUMP_KMH) {
           // The position jumped: start the track again from here, and say the numbers are unsure.
           this.breaks += 1;
-          this.gapSinceEvent = true;
+          gap = true;
           this.headingGap = true;
           this.track = [];
           this.candidate = null;
@@ -486,6 +486,7 @@
         }
       }
       this.last = { t: fix.t, xy: fix.xy };
+      if (gap) this.gapS = this.s;
       if (moving) {
         this.track.push({ s: this.s, xy: fix.xy });
         while (this.track.length > 2 && this.track[1].s < this.s - C.KEEP_TRACK_M) this.track.shift();
@@ -532,7 +533,9 @@
         headingSure: this.headingSure(),
         since: e ? this.s - e.s : null,
         sinceKind: e ? e.kind : null,
-        sinceSure: e ? !this.gapSinceEvent : false,
+        // An event placed before the end of a GPS gap (S8 security review M2: the car left the road during it, or
+        // passed an intersection just before it) is unsure, as is everything counted across the gap.
+        sinceSure: e ? !(this.gapS !== null && e.s < this.gapS) : false,
         event: e ? { xy: e.xy, kind: e.kind } : null,
         driven: this.s,
         breaks: this.breaks,

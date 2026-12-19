@@ -41,7 +41,7 @@ RECORD = 20 * BLOCK          # tarfile pads the end of the file to whole records
 TILE_MAX_BYTES = tile_max_bytes(TILE_PX, TILE_PX)
 PART_MAX_BYTES = {"manifest.json": package.MANIFEST_MAX_BYTES, "intersections/intersections.json": 64 * 2 ** 20,
                   "objects/index.json": 2 ** 20, "objects/objects.bin": 500 * 2 ** 20,
-                  "roads/roads.bin": 200 * 2 ** 20}
+                  "roads/roads.bin": 100 * 2 ** 20}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # S5: the iPad copies the file in 8 MiB steps and checks each step against these (S4 security review: a bit flip in

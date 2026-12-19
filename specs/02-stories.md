@@ -752,6 +752,14 @@ Plan approved by the product owner 2026-12-19 (`S7-S8-plan.md` in the project fi
 drive. Tests: pytest 410 passed, 2 skipped; `ipad/tests.html` 79 passed; both browser checks passed (checkpoint 1
 "Kryds foran 400 · 800 · 1.200 m", checkpoint 2 "Fra vejen 300 m" with "Du er ikke på en vej.").
 
+**Security review (2026-12-19):** M1 a hostile but well-formed road file could freeze the app: now at most 50,000
+road points per cell, no repeated points, every point within 50 km of the area, and a work cap on the look ahead.
+M2 leaving the road during a GPS gap was shown as sure: an event before the end of a gap is now unsure. L1 the look
+ahead stops where the road only goes on with a turn over 60° (ASSUMPTION - confirm). L3 the road file limit is
+100 MiB and read without a copy. L4 the road file is written before the intersections. L5 non-finite points are left
+out. L2 (bridges) parked. Tests after the fixes: pytest 420 passed, 2 skipped; `ipad/tests.html` 83 passed; both
+browser checks passed.
+
 **Your part:** run `intersections` again (no fetch and no key: the road files are already there), then `pack`,
 import the new `.bilo` file, and drive.
 

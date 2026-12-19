@@ -40,7 +40,9 @@ MARGIN_M = roads_mod.MARGIN_M
 MAX_LINES = 5_000_000
 MAX_VERTICES = 40_000_000
 MAX_CELLS = 400 * 400
-MAX_BYTES = 200 * 2 ** 20           # the iPad's limit for roads/roads.bin (ipad/pkglib.js LIMITS.roads)
+MAX_CELL_VERTICES = 50_000          # road points of the lines in one cell (bounds the iPad's work per GPS reading)
+REACH_M = 50_000.0                  # every point within this of the grid (a road line is split at its junctions)
+MAX_BYTES = 100 * 2 ** 20           # the iPad's limit for roads/roads.bin (ipad/pkglib.js LIMITS.roads)
 KEY = "roads"
 FILE = Path("roads") / "roads.bin"
 _HEAD = struct.Struct("<8sIIIIIIdddII")
@@ -86,6 +88,8 @@ def build(road_lines, area):
         if not intersections.kept(r):
             continue
         xy = np.asarray(r.xy, float).reshape(-1, 2)
+        if not np.isfinite(xy).all():                               # never a point at the origin by mistake
+            continue
         dm = np.round((xy - (ox, oy)) / UNIT_M).astype(np.int64)
         keep = np.r_[True, (dm[1:] != dm[:-1]).any(axis=1)]       # repeated points (to 0.1 m) once
         dm, xy = dm[keep], xy[keep]
@@ -94,8 +98,10 @@ def build(road_lines, area):
         cells = _cells_of_line(xy, ox, oy, cols, rows)
         if not cells:
             continue
-        if np.abs(dm).max() >= 2 ** 31:
-            raise RoadLinesError("a road line lies too far from the race area")
+        reach = REACH_M / UNIT_M
+        if (dm.min() < -reach or dm[:, 0].max() > (cols * CELL_M + REACH_M) / UNIT_M
+                or dm[:, 1].max() > (rows * CELL_M + REACH_M) / UNIT_M):
+            raise RoadLinesError(f"a road line reaches more than {REACH_M / 1000:.0f} km outside the race area")
         for k in cells:
             per_cell[k].append(len(lines))
         lines.append(dm)
@@ -107,6 +113,9 @@ def build(road_lines, area):
         raise RoadLinesError(f"{n_vertices:,} road points; at most {MAX_VERTICES:,}")
     line_start = np.r_[0, np.cumsum(counts)].astype("<u4")
     vertices = (np.concatenate(lines) if lines else np.empty((0, 2), np.int64)).astype("<i4")
+    for k, ids in enumerate(per_cell):
+        if sum(len(lines[i]) for i in ids) > MAX_CELL_VERTICES:
+            raise RoadLinesError(f"cell {k} holds more than {MAX_CELL_VERTICES:,} road points")
     cell_counts = np.array([len(v) for v in per_cell], np.int64)
     cell_start = np.r_[0, np.cumsum(cell_counts)].astype("<u4")
     refs = np.array([i for v in per_cell for i in v], np.int64).astype("<u4")
@@ -126,7 +135,7 @@ def read(data):
     if magic != MAGIC or fmt != FORMAT or r1 or r2:
         raise RoadLinesError("not a road file of this format")
     if not (0 < cols * rows <= MAX_CELLS and n_lines <= MAX_LINES and n_vertices <= MAX_VERTICES
-            and n_refs <= n_lines * cols * rows and cell == CELL_M and math.isfinite(ox) and math.isfinite(oy)):
+            and cell == CELL_M and math.isfinite(ox) and math.isfinite(oy)):
         raise RoadLinesError("bad header")
     size = HEADER + 4 * (n_lines + 1) + 8 * n_vertices + 4 * (cols * rows + 1) + 4 * n_refs
     if size != len(data):
@@ -145,6 +154,18 @@ def read(data):
         raise RoadLinesError("bad cell table")
     if n_refs and refs.max() >= n_lines:
         raise RoadLinesError("a cell names a line that is not there")
+    lengths = np.diff(line_start)
+    for k in range(cols * rows):
+        if lengths[refs[cell_start[k]:cell_start[k + 1]]].sum() > MAX_CELL_VERTICES:
+            raise RoadLinesError(f"cell {k} holds too many road points")
+    reach = REACH_M / UNIT_M
+    if n_vertices and (vertices.min() < -reach or vertices[:, 0].max() > (cols * cell + REACH_M) / UNIT_M
+                       or vertices[:, 1].max() > (rows * cell + REACH_M) / UNIT_M):
+        raise RoadLinesError("a road point lies far outside the area")
+    same = (np.diff(vertices, axis=0) == 0).all(axis=1)
+    same[line_start[1:-1] - 1] = False                              # a line's first point may equal the last one's
+    if same.any():
+        raise RoadLinesError("a road point is repeated")
     return {"cols": cols, "rows": rows, "origin": (ox, oy), "cell_m": cell, "line_start": line_start,
             "vertices": vertices * UNIT_M + (ox, oy), "cell_start": cell_start, "refs": refs}
 

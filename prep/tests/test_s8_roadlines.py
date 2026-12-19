@@ -158,3 +158,45 @@ def test_pack_refuses_road_lines_over_the_ipad_limit(tmp_path, monkeypatch):
     monkeypatch.setitem(pack.PART_MAX_BYTES, "roads/roads.bin", 10)
     with pytest.raises(pack.PackError, match="roads/roads.bin"):
         pack.pack_package(folder)
+
+
+# ---------- security review (2026-12-19): bounded work on the iPad, no silent bad points ----------
+
+def test_a_cell_with_too_many_road_points_is_refused(monkeypatch):
+    monkeypatch.setattr(rl, "MAX_CELL_VERTICES", 5)
+    with pytest.raises(rl.RoadLinesError, match="road points"):
+        rl.build([rd((0, 0), (10, 0), (20, 0)), rd((0, 5), (10, 5), (20, 5))], AREA)
+
+
+def test_a_line_reaching_far_outside_the_area_is_refused():
+    with pytest.raises(rl.RoadLinesError, match="outside"):
+        rl.build([rd((0, 0), (0, 60_000))], AREA)
+
+
+def test_a_line_with_a_non_finite_point_is_left_out():
+    d = rl.read(rl.build([rd((0, 0), (100, 0)), rd((0, 0), (float("nan"), 50))], AREA))
+    assert len(d["line_start"]) == 2
+
+
+@pytest.mark.parametrize("damage", ["short", "reserved", "cells", "cell_down", "repeated", "far", "cell_points"])
+def test_more_damaged_files_are_refused(damage, monkeypatch):
+    b = bytearray(rl.build([rd((0, 0), (100, 0)), rd((0, 0), (0, 100))], AREA))
+    cols = rows = 5
+    cell_at = rl.HEADER + 4 * 3 + 8 * 4
+    if damage == "short":
+        b = b[:40]
+    elif damage == "reserved":
+        struct.pack_into("<I", b, 56, 1)
+    elif damage == "cells":
+        struct.pack_into("<II", b, 12, 401, 401)
+    elif damage == "cell_down":
+        struct.pack_into("<I", b, cell_at + 4 * 24, 0)              # a cell table that goes down
+    elif damage == "repeated":
+        b[rl.HEADER + 12 + 8:rl.HEADER + 12 + 16] = b[rl.HEADER + 12:rl.HEADER + 12 + 8]
+    elif damage == "far":
+        struct.pack_into("<i", b, rl.HEADER + 12 + 8, 2_000_000_000)
+    else:
+        monkeypatch.setattr(rl, "MAX_CELL_VERTICES", 3)
+    assert cols * rows == 25
+    with pytest.raises(rl.RoadLinesError):
+        rl.read(bytes(b))

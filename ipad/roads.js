@@ -14,6 +14,10 @@
     MAX_LINES: 5000000,         // prep/roadlines.py MAX_LINES
     MAX_VERTICES: 40000000,     // prep/roadlines.py MAX_VERTICES
     MAX_CELLS: 400 * 400,       // prep/roadlines.py MAX_CELLS
+    MAX_CELL_VERTICES: 50000,   // prep/roadlines.py MAX_CELL_VERTICES: road points of the lines in one cell
+    REACH_M: 50000,             // prep/roadlines.py REACH_M: every point within this of the grid
+    WORK: 2000000,              // the most road points one look ahead may visit (security review M1)
+    TURN_MAX_DEG: 60,           // ASSUMPTION - confirm: where the road only goes on with a sharper turn, stop
     MATCH_M: 20,                // ASSUMPTION - confirm: the car is on a road within 20 m ...
     MATCH_DEG: 45,              // ... whose direction agrees with the driving direction within 45°
     OFF_ROAD_M: 30,             // ASSUMPTION - confirm: more than 30 m from every road ...
@@ -58,8 +62,9 @@
       }
       const size = C.HEADER + 4 * (lines + 1) + 8 * vertices + 4 * (cols * rows + 1) + 4 * refs;
       if (size !== bytes.length) fail("the size does not match the header");
-      // Copies, so the arrays are aligned whatever the offset of the bytes.
-      const take = (Type, at, n) => new Type(bytes.slice(at, at + n * Type.BYTES_PER_ELEMENT).buffer);
+      // Views when the data is 4-byte aligned (the app's own buffer is), else copies (security review L3).
+      const take = (Type, at, n) => ((bytes.byteOffset + at) % 4 === 0 ? new Type(bytes.buffer, bytes.byteOffset + at, n)
+        : new Type(bytes.slice(at, at + n * Type.BYTES_PER_ELEMENT).buffer));
       let at = C.HEADER;
       this.lineStart = take(Uint32Array, at, lines + 1); at += 4 * (lines + 1);
       this.v = take(Int32Array, at, 2 * vertices); at += 8 * vertices;
@@ -70,6 +75,25 @@
       if (this.cellStart[0] !== 0 || this.cellStart[cols * rows] !== refs) fail("bad cell table");
       for (let k = 0; k < cols * rows; k++) if (this.cellStart[k + 1] < this.cellStart[k]) fail(`cell ${k}`);
       for (let k = 0; k < refs; k++) if (this.refs[k] >= lines) fail(`ref ${k}`);
+      // Bounded work per GPS reading (security review M1): few road points per cell, no repeated points, and every
+      // point near the grid.
+      for (let c = 0; c < cols * rows; c++) {
+        let n = 0;
+        for (let q = this.cellStart[c]; q < this.cellStart[c + 1]; q++) {
+          const line = this.refs[q];
+          n += this.lineStart[line + 1] - this.lineStart[line];
+          if (n > C.MAX_CELL_VERTICES) fail(`cell ${c} has too many road points`);
+        }
+      }
+      const lo = -C.REACH_M / C.UNIT_M;
+      const hiX = (cols * cell + C.REACH_M) / C.UNIT_M, hiY = (rows * cell + C.REACH_M) / C.UNIT_M;
+      for (let line = 0; line < lines; line++) {
+        for (let k = this.lineStart[line]; k < this.lineStart[line + 1]; k++) {
+          const x = this.v[2 * k], y = this.v[2 * k + 1];
+          if (x < lo || x > hiX || y < lo || y > hiY) fail(`point ${k} far outside the area`);
+          if (k > this.lineStart[line] && x === this.v[2 * k - 2] && y === this.v[2 * k - 1]) fail(`point ${k} repeated`);
+        }
+      }
       Object.assign(this, { cols, rows, lines, vertices, origin: [ox, oy], cell });
     }
 
@@ -142,10 +166,11 @@
 
   // Where to go on at the road point p (a line's end), arriving with direction inDir: the line, vertex and sign
   // that go most straight on, not back the way the car came. null at a dead end.
-  function onward(roads, p, inDir, from) {
+  function onward(roads, p, inDir, from, work) {
     let best = null;
     for (const line of roads.linesNear(p, C.JOIN_M)) {
       for (let k = roads.first(line); k <= roads.last(line); k++) {
+        if (work) work.n += 1;
         if (dist(roads.xy(k), p) > C.JOIN_M) continue;
         for (const sign of [1, -1]) {
           const next = k + sign;
@@ -161,7 +186,9 @@
 
   // The distances along the road to the next n junctions (S2 intersections) ahead of the matched place m, in
   // metres, nearest first. At each place where road lines meet, the road goes on along the line that is most
-  // straight on (ASSUMPTION - confirm). Stops at a dead end, after maxM, or when the road comes round to itself.
+  // straight on (ASSUMPTION - confirm). Stops at a dead end, where the road only goes on with a turn sharper than
+  // TURN_MAX_DEG (the car's road ends there, so further junctions would be a guess), after maxM, when the road comes
+  // round to itself, or after WORK road points.
   function ahead(roads, intersections, m, n, maxM) {
     const out = [];
     if (!roads || !intersections || !m) return out;
@@ -174,7 +201,9 @@
     let line = m.line, sign = m.sign;
     let k = sign > 0 ? m.k + 1 : m.k;          // the next vertex in the driving direction
     let inDir = sign > 0 ? bearing(roads.xy(m.k), roads.xy(m.k + 1)) : bearing(roads.xy(m.k + 1), roads.xy(m.k));
-    for (let steps = 0; steps < 100000; steps++) {
+    const work = { n: 0 };
+    while (work.n < C.WORK) {
+      work.n += 1;
       const p = roads.xy(k);
       if (dist(cur, p) > 0) inDir = bearing(cur, p);
       s += dist(cur, p);
@@ -191,8 +220,8 @@
         k += sign;
         continue;
       }
-      const next = onward(roads, p, inDir, { line, sign });
-      if (!next) break;
+      const next = onward(roads, p, inDir, { line, sign }, work);
+      if (!next || next.turn > C.TURN_MAX_DEG) break;
       const key = `${next.line}:${next.k}:${next.sign}`;
       if (visited.has(key)) break;
       visited.add(key);
