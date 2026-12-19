@@ -6,8 +6,10 @@
 // distance from the driving direction). The map stays north up (product owner, 2026-12-18).
 // S8: the counter starts at road junctions and where the car left the road; the next 5 junctions along the road.
 // S7: more map types (DTK50, DTK100, Vektor), each imported as its own file next to the package, chosen in the top bar.
+// S9: the buttons are in a panel at the right edge; the counter, the junctions ahead and the 3 map things are numbers
+// on the map; the box in the lower left corner holds only the time control and notes (product owner, 2026-12-19).
 
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.7.0";
 
 function $(id) {
   return document.getElementById(id);
@@ -94,7 +96,7 @@ function mapTypes() {
   return list;
 }
 
-// The map type buttons in the top bar: only the types that are on the iPad, and only when there is a choice.
+// The map type buttons in the right panel: only the types that are on the iPad, and only when there is a choice.
 function showMapTypeButtons() {
   const bar = $("maptypes");
   bar.textContent = "";
@@ -403,7 +405,6 @@ async function openMeasures(c, index, file) {
   m.hasIntersections = Boolean(ix);
   m.ix = ix;
   m.tracker = new MEASURE.Tracker(ix, m.roads);
-  $("ahead-row").hidden = !(m.roads && ix);
   measures = m;
   $("measure").hidden = false;
   showMeasures(null, false);
@@ -456,56 +457,48 @@ async function nextLookup() {
   if (m !== measures) return;
   // S8: the next junctions along the road the car is on, in its driving direction.
   let ahead = null;
-  if (m.roads && m.ix && st.headingKnown && !st.offRoad) {
-    const on = ROADS.match(m.roads, xy, st.heading);
-    ahead = on ? ROADS.ahead(m.roads, m.ix, on) : null;
+  try {
+    if (m.roads && m.ix && st.headingKnown && !st.offRoad) {
+      const on = ROADS.match(m.roads, xy, st.heading);
+      ahead = on ? ROADS.aheadAt(m.roads, m.ix, on) : null;
+    }
+  } catch (err) {
+    ahead = null;              // security review L4: a bad road file must not stop the labels
   }
+  // The names are worked out now, while the object reader is known to be there (security review L4).
+  if (m.objects) found = found.map((o) => Object.assign({}, o, { name: MEASURE.landmarkName(o.types, m.objects.meta.types) }));
   showMeasures({ xy, st, found, ahead }, sure);
   if (measurePending) nextLookup();
 }
 
-function setRow(li, name, angle, distance) {
-  li.hidden = false;
-  li.querySelector(".name").textContent = name;
-  li.querySelector(".angle").textContent = angle;
-  li.querySelector(".dist").textContent = distance;
-}
-
+// S9: everything but the time control is drawn on the map as text beside its mark. A label is grey when its number
+// is unsure: the counter after a GPS gap, a direction while the driving direction is unsure, anything while the
+// position is unsure.
 function showMeasures(r, sure) {
   const m = measures;
   if (!m) return;
-  const box = $("measure");
-  box.classList.toggle("unsure", !sure);
+  $("measure").classList.toggle("unsure", !sure);
   lastMeasure = r ? { r, sure } : null;
-  const rows = box.querySelectorAll("#objects li");
   const notes = [];
   if (!r) {
-    show("since-label", "Fra kryds");
-    show("since-value", "–");
-    show("ahead-value", "–");
-    for (const li of rows) li.hidden = true;
     show("measure-note", m.error ? "Løbspakkens kryds og kortting kan ikke læses." : "Venter på GPS ...");
+    if (view) view.showMeasures({ objects: [], event: null, junctions: [] });
     return;
   }
   const { xy, st, found, ahead } = r;
-  show("since-label", st.sinceKind === "vej" ? "Fra vejen" : "Fra kryds");
-  show("ahead-value", ahead ? MEASURE.aheadText(ahead) : "–");
-  $("ahead-row").classList.toggle("ahead-unsure", Boolean(ahead) && !st.headingSure);
-  show("since-value", st.since === null ? "–" : MEASURE.distText(st.since));
-  box.querySelector(".since").classList.toggle("since-unsure", st.since !== null && !st.sinceSure);
   if (st.since !== null && !st.sinceSure) notes.push("Afstanden er usikker: GPS'en var væk et øjeblik.");
-  rows.forEach((li, k) => {
-    const o = found[k];
-    if (!o) {
-      li.hidden = true;
-      return;
-    }
-    const name = MEASURE.landmarkName(o.types, m.objects.meta.types);
-    const angle = st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : "–";
-    setRow(li, name, angle, MEASURE.distText(o.d));
-    li.classList.toggle("angle-unsure", st.headingKnown && !st.headingSure);
-  });
-  if (!sure) notes.unshift("Usikker position");
+  const event = st.event && st.since !== null ? {
+    xy: st.event.xy, text: MEASURE.distText(st.since), sure: sure && st.sinceSure,
+  } : null;
+  const objects = found.map((o) => ({
+    at: o.at,
+    text: MEASURE.objectLabel(st.headingKnown ? MEASURE.angleText(MEASURE.relative(st.heading, MEASURE.bearing(xy, o.at))) : null,
+      MEASURE.distText(o.d)),
+    name: o.name,   // not drawn: the map symbol shows it; read by the browser check
+    sure: sure && (!st.headingKnown || st.headingSure),
+  }));
+  const junctions = (ahead || []).map((a) => ({ xy: a.xy, text: MEASURE.distText(a.d), sure: sure && st.headingSure }));
+  if (!sure) notes.unshift("Usikker position.");
   if (!st.headingKnown) notes.push("Kør for at finde retningen.");
   else if (!st.headingSure) notes.push("Retningen er usikker: kør lidt hurtigere.");
   if (!m.hasIntersections && !m.error) notes.push("Løbspakken har ingen kryds.");
@@ -515,7 +508,7 @@ function showMeasures(r, sure) {
   else if (!m.objects) notes.push("Løbspakken har ingen kortting.");
   else if (!found.length) notes.push("Ingen kortting mellem 20 m og 2 km.");
   show("measure-note", notes.join(" "));
-  if (view) view.showMeasures({ objects: found, event: st.event }, sure);
+  if (view) view.showMeasures({ objects, event, junctions }, sure);
 }
 
 // ---------- Fixed scales and the 20 mm test line (product owner, 2026-12-18) ----------
@@ -532,6 +525,8 @@ function applyScale() {
   for (const b of $("scales").children) b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === scale));
   $("test-line").style.width = `${MEASURE.pointsFor(20, ppi)}px`;
   if (view) view.setResolution(MEASURE.resolutionFor(scale, ppi));
+  // S9: the labels are placed in screen points, so place them again at the new scale.
+  if (measures && lastMeasure) showMeasures(lastMeasure.r, lastMeasure.sure);
 }
 
 for (const s of MEASURE.SCALES) {

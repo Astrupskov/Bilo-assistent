@@ -24,35 +24,23 @@
     <p class="msg" role="status" data-import-msg></p>
   </div>
 
-  <div class="bar">
+  <nav class="side" aria-label="Knapper">
     <span id="gps-status" class="gps-status">Venter på GPS ...</span>
     <div id="scales" class="scales" role="group" aria-label="Målestok"></div>
     <div id="maptypes" class="scales maptypes" role="group" aria-label="Korttype" hidden></div>
+    <span class="side-fill"></span>
     <button id="follow" hidden>Følg bilen</button>
     <button id="more-open" class="quiet">Mere</button>
-  </div>
+  </nav>
 
   <aside id="measure" class="measure unsure" hidden aria-live="off">
-    <div class="since">
-      <span id="since-label" class="label">Fra kryds</span>
-      <span id="since-value" class="value">–</span>
-    </div>
-    <div id="ahead-row" class="ahead" hidden>
-      <span class="label">Kryds foran</span>
-      <span id="ahead-value" class="ahead-value">–</span>
-    </div>
+    <p id="measure-note" class="note"></p>
     <div class="tc">
       <span class="label">Siden tidskontrol</span>
       <span id="tc-value" class="tc-value">–</span>
       <button id="tc-reset" class="tc-button">Tidskontrol</button>
     </div>
     <p id="tc-note" class="note"></p>
-    <ol id="objects" class="objects">
-      <li hidden><span class="name"></span><span class="angle"></span><span class="dist"></span></li>
-      <li hidden><span class="name"></span><span class="angle"></span><span class="dist"></span></li>
-      <li hidden><span class="name"></span><span class="angle"></span><span class="dist"></span></li>
-    </ol>
-    <p id="measure-note" class="note"></p>
   </aside>
 
   <aside id="more" class="panel" hidden>

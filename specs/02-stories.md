@@ -12,6 +12,7 @@
 | S7 | All 6 map types in the race package | both | planning in its own thread; waits for the målebordsblade in Bilo-Kort |
 | S8 | Counter from junctions and leaving the road; the next 5 junctions ahead | both | built, waiting for review and a drive |
 | S7 | More map types (DTK50, DTK100, Vektor; høje and lave målebordsblade later) and a map type choice | both | built without målebordsblade, waiting for review and a trial fetch |
+| S9 | Cleaner screen: buttons in a right panel, the numbers on the map, only the time control in the box | ipad | built, waiting for review and a drive |
 
 Scaffolding (repository, specs, empty prep CLI, iPad app shell): done 2026-11-20.
 
@@ -802,3 +803,37 @@ dele du kan kode nu imens vi venter?"); they are a small later step.
   `gitleaks` were not run (not installed here; no new dependencies).
 - Not verified: real Datafordeler answers for DTK50 and DTK100, the Vektor drawing time for 100 x 100 km, real sizes,
   and anything on the iPad. Målebordsblade: not built.
+
+## S9 – Cleaner screen (GUI oprydning)
+Product owner, 2026-12-19: the buttons at the top move to a panel at the right edge; the box in the lower left corner
+gets much smaller; the distance since the last junction is a number beside the X on the map; each of the 3 map things
+gets its direction and distance as text beside its ring; only the time control stays in the box. The junctions ahead
+(S8) are numbers on the map beside each junction (answer 1); notes are one line above the time control, only while
+there is one (answer 2).
+
+### S9 plan (approved by the product owner 2026-12-19; project files `s9/S9-plan.md`)
+
+**Acceptance criteria**
+1. No top bar. A panel at the right edge holds the GPS status, the scales, the map types (when there is more than one),
+   "Følg bilen" (when the map was moved by hand) and "Mere". The map stops at the panel, so the car is in the middle of
+   the free map.
+2. The counter ("Fra kryds"/"Fra vejen") is written beside the orange X, e.g. "350 m".
+3. Each of the 3 map things has "45° · 320 m" beside its ring (no "H"/"V": product owner, 2026-12-19); the numbers 1-3 and the names go (the map symbol in the
+   ring shows what it is; ASSUMPTION - confirm).
+4. Each of the next 5 junctions ahead gets a small ring and its distance along the road, e.g. "400 m".
+5. Labels go on the side of the mark away from the car; they never cover each other, a mark or the car (moved by a
+   line, or to the mark's other side, when needed). Grey when the number is unsure, as before.
+6. The box in the lower left corner only holds the time control on one line, its note, and the notes line.
+
+**Status (2026-12-19): built, waiting for review and a drive.**
+- iPad (app 0.7.0): `index.html`/`style.css` right panel (118 points) and the small box; `map.js` draws the labels;
+  `measure.js` `awayFromCar`, `placeLabels`, `objectLabel`; `roads.js` `aheadAt` (the junctions ahead with their place).
+  The labels are placed again when the scale changes.
+- Tests: `ipad/tests.html` 96 passed (7 new for S9); browser checks S4, S5 and S7 passed; S5's check now reads the
+  labels on the map (counter, junctions ahead, the 3 things, no overlap, grey when unsure, the panel upright);
+  screenshots in `out/s5/` and `out/s7/`. Full quick suite 452 passed, 2 skipped (no prep change).
+- Text sizes: 26 px counter, 20 px map things, 18 px junctions, with a white edge; to be checked on a drive.
+- Security review (2026-12-19): no high or medium findings. Fixed with tests: L1 a stale reading greys every label
+  (browser check); L2 a label with no free place is left out instead of drawn over another; L4 the names are taken
+  when the objects are found and a failing look ahead no longer stops the labels. L3 (no "H"/"V" on a north-up map) is
+  your decision; check on the drive that the side is clear when driving south.
