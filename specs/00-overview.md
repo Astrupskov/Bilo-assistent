@@ -38,8 +38,9 @@ iPad with SIM (cellular), so it has a real GPS chip (product owner, 2026-11-17).
 
 ## Technical choices
 - iPad app is a web app (PWA) saved to the home screen, hosted on GitHub Pages. ASSUMPTION - confirm.
-- The race package is copied to the iPad through the Files app (cable, iCloud or OneDrive) and imported into the
-  app; it is never put on the internet. ASSUMPTION - confirm.
+- The race package reaches the iPad through the product owner's own OneDrive: `pack` copies every `.bilo` file to
+  `<OneDrive>\Bilo-Assistent`, which the iPad keeps downloaded; the app imports it from Files (product owner,
+  2026-12-19). It is never published anywhere else.
 - The prep app starts as a command-line tool; a window-based app may come later. ASSUMPTION - confirm.
 
 ## Out of scope (for now)

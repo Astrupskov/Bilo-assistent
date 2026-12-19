@@ -73,6 +73,10 @@
 - 2026-12-19 (agent; confirm): S7 map types get levels 0-2 (1.25-5 m; DTK100 only its own 5 m), fetched in 2,048 px
   blocks with the coarser levels made on the PC; Vektor is Bilo-Kort's black-and-white "Original"; a `maps` command adds
   the types to a complete package; the same "Hent løbspakke" button takes the map files.
+- 2026-12-19 (product owner): standard for every package: `pack` always copies every `.bilo` file it writes (the
+  package and each map type file) to `<OneDrive>\Bilo-Assistent`; the product owner sets that folder to download on
+  the iPad. `--onedrive FOLDER` picks another folder, `--no-onedrive` skips the copy. The copy goes to the product
+  owner's own OneDrive only; the package holds map data, no key and no location.
 - 2026-12-19 (product owner): S9 cleaner screen: buttons in a panel at the right edge; counter, map things and the
   junctions ahead are numbers on the map beside their marks; the box holds only the time control; notes as one line
   above it while there is one.
