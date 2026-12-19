@@ -1223,6 +1223,79 @@ test("S7 scanTar (security review L3): limits, PNG headers, duplicates and cut-o
     ["tiles/dtk50_L0_1_1.png", png(40)]])));
 });
 
+// ---------- S9: numbers on the map ----------
+
+test("S9 roads: the junctions ahead come with their place on the map", () => {
+  const lines = [];
+  for (let y = 0; y < 800; y += 100) lines.push([[0, y], [0, y + 100]]);
+  for (let y = 100; y < 800; y += 100) lines.push([[0, y], [-200, y]]);
+  const r = roadsOf(lines);
+  const junctions = ix([1, 2, 3, 4, 5, 6, 7].map((k) => [0, 100 * k, 3]));
+  const got = RD().aheadAt(r, junctions, RD().match(r, [2, 30], 0));
+  eq(got.map((a) => `${Math.round(a.d)}@${a.xy[0]},${a.xy[1]}`).join(" "),
+    "70@0,100 170@0,200 270@0,300 370@0,400 470@0,500");
+  // ahead() still gives the distances alone.
+  eq(RD().ahead(r, junctions, RD().match(r, [2, 30], 0)).map(Math.round).join(","), "70,170,270,370,470");
+});
+
+test("S9 labels: the side away from the car (screen y down)", () => {
+  const u = (car, at) => { const v = M().awayFromCar(car, at); return `${v[0].toFixed(2)},${v[1].toFixed(2)}`; };
+  eq(u([0, 0], [100, 0]), "1.00,0.00");      // east of the car: label to the right
+  eq(u([0, 0], [-100, 0]), "-1.00,0.00");    // west: to the left
+  eq(u([0, 0], [0, 100]), "0.00,-1.00");     // north: above (screen y goes down)
+  eq(u([0, 0], [0, 0]), "1.00,0.00");        // on the car: to the right
+});
+
+function boxesOverlap(a, b) {
+  return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+}
+
+test("S9 labels: text starts beside the mark, away from the car, and never on the mark", () => {
+  const [l, r] = M().placeLabels([
+    { x: 100, y: 0, w: 80, h: 20, u: [1, 0], gap: 20 },
+    { x: -100, y: 0, w: 80, h: 20, u: [-1, 0], gap: 20 },
+  ]);
+  eq(`${l.align} ${l.dx} ${l.dy}`, "left 20 0");
+  eq(`${r.align} ${r.dx} ${r.dy}`, "right -20 0");
+  eq(`${l.box.x0} ${l.box.x1} ${l.box.y0} ${l.box.y1}`, "120 200 -10 10");
+  eq(`${r.box.x0} ${r.box.x1}`, "-200 -120");
+  // Straight above the car: the text sits above the ring, centred.
+  const [up] = M().placeLabels([{ x: 0, y: -100, w: 80, h: 20, u: [0, -1], gap: 20 }]);
+  eq(`${up.align} ${up.dx} ${up.dy}`, "center 0 -30");
+});
+
+test("S9 labels: labels that would overlap are moved apart, the first ones stay", () => {
+  const items = [
+    { x: 100, y: 0, w: 80, h: 22, u: [1, 0], gap: 20 },
+    { x: 105, y: 5, w: 120, h: 20, u: [1, 0.1], gap: 20 },
+    { x: 110, y: -4, w: 60, h: 20, u: [1, -0.1], gap: 20 },
+    { x: 95, y: 2, w: 60, h: 20, u: [1, 0], gap: 8 },
+  ];
+  const got = M().placeLabels(items);
+  eq(`${got[0].dx} ${got[0].dy}`, "20 0");
+  for (let a = 0; a < got.length; a++) {
+    for (let b = a + 1; b < got.length; b++) {
+      if (boxesOverlap(got[a].box, got[b].box)) throw new Error(`labels ${a} and ${b} overlap`);
+    }
+  }
+  // Moved by whole lines only, not far.
+  for (const g of got) if (Math.abs(g.dy) > 100) throw new Error(`moved too far: ${g.dy}`);
+});
+
+test("S9 labels: a label is never put on another mark's ring", () => {
+  const got = M().placeLabels([
+    { x: 0, y: 0, w: 100, h: 20, u: [1, 0], gap: 20 },
+    { x: 60, y: 0, w: 40, h: 20, u: [1, 0], gap: 20, ring: 16 },
+  ]);
+  const ring = { x0: 44, x1: 76, y0: -16, y1: 16 };
+  if (boxesOverlap(got[0].box, ring)) throw new Error("label 1 covers ring 2");
+});
+
+test("S9 labels: object text is direction and distance", () => {
+  eq(M().objectLabel("H 45°", "320 m"), "H 45° · 320 m");
+  eq(M().objectLabel(null, "80 m"), "80 m");
+});
+
 const failed = results.filter((r) => !r.ok);
 const list = document.getElementById("results");
 for (const r of results) {

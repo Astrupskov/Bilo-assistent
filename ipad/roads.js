@@ -190,6 +190,11 @@
   // TURN_MAX_DEG (the car's road ends there, so further junctions would be a guess), after maxM, when the road comes
   // round to itself, or after WORK road points.
   function ahead(roads, intersections, m, n, maxM) {
+    return aheadAt(roads, intersections, m, n, maxM).map((a) => a.d);
+  }
+
+  // S9: as ahead(), with each junction's place: [{d (metres along the road), xy (the junction, grid metres)}].
+  function aheadAt(roads, intersections, m, n, maxM) {
     const out = [];
     if (!roads || !intersections || !m) return out;
     n = n || C.AHEAD;
@@ -212,7 +217,7 @@
       const j = intersections.nearest(p, C.JUNCTION_M);
       if (j && !seen.has(j.id)) {
         seen.add(j.id);
-        out.push(s);
+        out.push({ d: s, xy: j.xy });
         if (out.length >= n) break;
       }
       const end = sign > 0 ? k === roads.last(line) : k === roads.first(line);
@@ -232,5 +237,5 @@
     return out;
   }
 
-  root.ROADS = { C, Roads, match, onward, ahead };
+  root.ROADS = { C, Roads, match, onward, ahead, aheadAt };
 })(typeof self !== "undefined" ? self : this);

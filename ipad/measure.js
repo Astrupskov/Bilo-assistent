@@ -544,6 +544,70 @@
     }
   }
 
+  // ---------- S9: numbers on the map (product owner, 2026-12-19) ----------
+
+  // The unit vector on the screen (x right, y down) from the car to a mark at `at` (both in grid metres, y north):
+  // its label goes on that side, away from the car and the line to it. A mark on the car: to the right.
+  function awayFromCar(car, at) {
+    const dx = at[0] - car[0], dy = car[1] - at[1];
+    const d = Math.hypot(dx, dy);
+    return d > 1e-9 ? [dx / d, dy / d] : [1, 0];
+  }
+
+  function overlaps(a, b) {
+    return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  }
+
+  function labelBox(it, align, dx, dy) {
+    const x = it.x + dx, y = it.y + dy;
+    const x0 = align === "left" ? x : align === "right" ? x - it.w : x - it.w / 2;
+    return { x0, x1: x0 + it.w, y0: y - it.h / 2, y1: y + it.h / 2 };
+  }
+
+  // Places labels beside their marks. items: [{x, y (the mark on the screen), w, h (the text's size), u (awayFromCar),
+  // gap (from the mark's centre to the text), ring (the mark's radius, kept free of other labels; optional)}], most
+  // important first. A mark left or right of the car gets its text on that side, level with it; one above or below
+  // gets it centred above or below. A label that would cover an earlier label or another mark is moved up or down by
+  // whole lines (at most 4); if nothing is free it stays where it was. Returns [{align ("left" | "right" | "center"),
+  // dx, dy (the text's anchor from the mark, the middle of its left, right or centre edge), box}] in item order.
+  function placeLabels(items) {
+    const rings = items.filter((it) => it.ring > 0).map((it) => ({
+      it, box: { x0: it.x - it.ring, x1: it.x + it.ring, y0: it.y - it.ring, y1: it.y + it.ring },
+    }));
+    const placed = [];
+    return items.map((it) => {
+      const [ux, uy] = it.u;
+      let align, dx, dy;
+      if (Math.abs(ux) >= 0.38) {
+        align = ux > 0 ? "left" : "right";
+        dx = Math.round(Math.sign(ux) * it.gap);
+        dy = Math.round(uy * it.gap) || 0;
+      } else {
+        align = "center";
+        dx = 0;
+        dy = Math.round(Math.sign(uy || 1) * (it.gap + it.h / 2));
+      }
+      const step = it.h + 2;
+      let best = null;
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+        const box = labelBox(it, align, dx, dy + k * step);
+        const hit = placed.some((b) => overlaps(b, box)) || rings.some((r) => r.it !== it && overlaps(r.box, box));
+        if (!hit) {
+          best = { align, dx, dy: dy + k * step, box };
+          break;
+        }
+      }
+      if (!best) best = { align, dx, dy, box: labelBox(it, align, dx, dy) };
+      placed.push(best.box);
+      return best;
+    });
+  }
+
+  // "H 45° · 320 m" beside a map thing's ring; only the distance while the driving direction is not known.
+  function objectLabel(angle, distance) {
+    return angle ? `${angle} · ${distance}` : distance;
+  }
+
   // ---------- fixed map scales (product owner, 2026-12-18) ----------
 
   const SCALES = [1000, 2000, 5000, 10000, 20000];
@@ -603,6 +667,7 @@
 
   root.MEASURE = {
     SCALES, DEFAULT_SCALE, DEFAULT_PPI, resolutionFor, pointsFor, correctedPpi, okPpi, parseTimeControl, scaleText, timeControlText, aheadText,
+    awayFromCar, placeLabels, objectLabel,
     C, POINT, LINE, CORNERS,
     wrap180, wrap360, dist, bearing, convergence, gridCourse, relative, angleText, roundDist, distText,
     nearestOnSegment, partDistance, segmentCrossing, landmarks, nearestLandmarks, landmarkName, cellOf,
